@@ -80,10 +80,11 @@ var imagePlaygroundStore = struct {
 }
 
 // ImagePlaygroundBaseDir returns the directory that keeps every playground
-// task. It can be overridden with IMAGE_PLAYGROUND_DIR.
+// task. It can be overridden with IMAGE_PLAYGROUND_DIR; a non-relative value is
+// ignored so task files stay inside the deployment tree.
 func ImagePlaygroundBaseDir() string {
-	if dir := strings.TrimSpace(os.Getenv("IMAGE_PLAYGROUND_DIR")); dir != "" {
-		return dir
+	if dir := strings.TrimSpace(os.Getenv("IMAGE_PLAYGROUND_DIR")); dir != "" && isConfinableRelativePath(dir) {
+		return filepath.Clean(dir)
 	}
 	return filepath.Join("data", "image-playground")
 }

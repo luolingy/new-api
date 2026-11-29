@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -130,4 +131,39 @@ func TestLoadImagePlaygroundImageBytesRejectsEmptyItem(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "未返回图片数据")
+}
+
+// TestLoadImagePlaygroundImageBytesRejectsUntrustedImageURLsEvenWhenSSRFOff
+// locks in that the image download guard is forced, independent of the global
+// EnableSSRFProtection switch: turning the switch off must not reopen the
+// internal-network / metadata reach.
+func TestLoadImagePlaygroundImageBytesRejectsUntrustedImageURLsEvenWhenSSRFOff(t *testing.T) {
+	fetch := system_setting.GetFetchSetting()
+	previous := fetch.EnableSSRFProtection
+	fetch.EnableSSRFProtection = false
+	t.Cleanup(func() { fetch.EnableSSRFProtection = previous })
+
+	for _, target := range []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://127.0.0.1:3000/v1/models",
+	} {
+		_, err := loadImagePlaygroundImageBytes(target, "")
+		require.Error(t, err, "image URL %q must still be refused with the global switch off", target)
+	}
+}
+
+// TestLoadImagePlaygroundImageBytesRejectsUntrustedImageURLs locks in the SSRF
+// guard: a provider-supplied image URL must not point at internal or cloud
+// metadata addresses, and non-http(s) schemes are refused.
+func TestLoadImagePlaygroundImageBytesRejectsUntrustedImageURLs(t *testing.T) {
+	for _, target := range []string{
+		"http://169.254.169.254/latest/meta-data/", // cloud metadata
+		"http://127.0.0.1:3000/v1/models",          // loopback
+		"http://[::1]:3000/",
+		"file:///etc/passwd",
+		"javascript:alert(1)",
+	} {
+		_, err := loadImagePlaygroundImageBytes(target, "")
+		require.Error(t, err, "image URL %q must be refused before the request leaves the process", target)
+	}
 }

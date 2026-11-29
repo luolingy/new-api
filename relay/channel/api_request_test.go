@@ -237,6 +237,36 @@ func TestApplyHeaderOverride_ChannelTestUsesChannelHeadersForTestRequest(t *test
 	assert.Empty(t, upstreamReq.Header.Get("X-Client-Trace"), "test requests must not pass through client headers")
 }
 
+func TestProcessHeaderOverride_ExplicitHostOverrideIsRefused(t *testing.T) {
+	t.Parallel()
+
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+
+	info := &relaycommon.RelayInfo{
+		IsChannelTest: false,
+		ChannelMeta: &relaycommon.ChannelMeta{
+			HeadersOverride: map[string]any{
+				"Host": "evil.example", "User-Agent": "ua",
+			},
+		},
+	}
+
+	headers, err := processHeaderOverride(info, ctx)
+	require.NoError(t, err)
+	_, hasHost := headers["host"]
+	require.False(t, hasHost, "an explicit host override must not redirect the upstream request")
+	require.Equal(t, "ua", headers["user-agent"], "other override keys are unaffected")
+
+	// Case-insensitive: a differently-cased host key must be refused too.
+	info.ChannelMeta.HeadersOverride = map[string]any{"HOST": "evil.example"}
+	headers, err = processHeaderOverride(info, ctx)
+	require.NoError(t, err)
+	_, hasHost = headers["host"]
+	require.False(t, hasHost, "the host override must be refused case-insensitively")
+}
+
 func TestToWebSocketURL(t *testing.T) {
 	for input, want := range map[string]string{
 		"https://api.openai.com/v1/responses":             "wss://api.openai.com/v1/responses",

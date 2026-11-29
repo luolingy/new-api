@@ -33,6 +33,21 @@ func channelHasSensitiveChanges(channel *PatchChannel, origin *model.Channel, re
 	if _, ok := requestData["key_mode"]; ok && channel.KeyMode != nil {
 		return true
 	}
+	// Rate limits gate the shared channel budget, so submitting a changed limit
+	// (including clearing it to 0) is a sensitive operation like editing the
+	// key the budget belongs to. Compare against the submitted value, not the
+	// struct zero value: an omitted field keeps the stored limit and is not a
+	// change.
+	if value, ok := requestData["rpm_limit"]; ok {
+		if submitted, converted := toFloat64(value); converted && int(submitted) != origin.RpmLimit {
+			return true
+		}
+	}
+	if value, ok := requestData["tpm_limit"]; ok {
+		if submitted, converted := toFloat64(value); converted && int(submitted) != origin.TpmLimit {
+			return true
+		}
+	}
 	// Fail closed: any field present in the request that is neither a known
 	// sensitive field (gated above) nor an explicitly classified non-sensitive
 	// field must be treated as sensitive. This keeps a newly added channel field
@@ -71,6 +86,8 @@ var channelSensitiveFields = map[string]struct{}{
 	"other":               {},
 	"settings":            {},
 	"key_mode":            {},
+	"rpm_limit":           {},
+	"tpm_limit":           {},
 }
 
 // channelOperationalFields lists fields managed by operation endpoints instead
@@ -132,8 +149,6 @@ var channelNonSensitiveFields = map[string]struct{}{
 	"status_code_mapping": {},
 	"priority":            {},
 	"auto_ban":            {},
-	"rpm_limit":           {},
-	"tpm_limit":           {},
 	"other_info":          {},
 	"tag":                 {},
 	"remark":              {},

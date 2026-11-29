@@ -1,6 +1,10 @@
 package controller
 
 import (
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -8,11 +12,10 @@ import (
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"net/http"
-	"net/http/httptest"
 )
 
 func TestPricingSyncExpressionPriority(t *testing.T) {
@@ -68,6 +71,18 @@ func TestRatioConfigExportsEffectiveExpressions(t *testing.T) {
 }
 
 func TestPricingSyncCompleteSourcesAndArrayFormats(t *testing.T) {
+	// The fake upstream binds to loopback on an arbitrary port, so the SSRF
+	// guard used by the fetch path must be told to allow private IPs and that
+	// port for this test.
+	fetch := system_setting.GetFetchSetting()
+	previousAllowPrivate := fetch.AllowPrivateIp
+	previousAllowedPorts := fetch.AllowedPorts
+	fetch.AllowPrivateIp = true
+	t.Cleanup(func() {
+		fetch.AllowPrivateIp = previousAllowPrivate
+		fetch.AllowedPorts = previousAllowedPorts
+	})
+
 	before := config.GlobalConfig.ExportAllConfigs()
 	oldRatios, oldCompletion := ratio_setting.ModelRatio2JSONString(), ratio_setting.CompletionRatio2JSONString()
 	t.Cleanup(func() {
@@ -108,6 +123,12 @@ func TestPricingSyncCompleteSourcesAndArrayFormats(t *testing.T) {
 		_, _ = w.Write(encoded)
 	}))
 	defer server.Close()
+	// Allow the httptest port so the SSRF guard's AllowedPorts check passes for
+	// this fake upstream; the private-IP flag is already set above.
+	if host, port, splitErr := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://")); splitErr == nil {
+		fetch.AllowedPorts = []string{port}
+		_ = host
+	}
 	var response struct {
 		Success bool
 		Data    struct {
@@ -148,4 +169,26 @@ func TestPricingSyncCompleteSourcesAndArrayFormats(t *testing.T) {
 	assert.NotContains(t, response.Data.Prices, "sync-unpriced")
 	assert.NotContains(t, response.Data.Prices, "sync-invalid-expression")
 	assert.NotContains(t, response.Data.Differences, "sync-already")
+}
+
+// TestFetchUpstreamRatiosRejectsInternalUpstream locks in the SSRF guard: a
+// root pointing the pricing sync at a loopback / cloud-metadata address must be
+// refused by default instead of fetched by the gateway.
+func TestFetchUpstreamRatiosRejectsInternalUpstream(t *testing.T) {
+	// Default fetch setting blocks private IPs; the guard must reject the
+	// loopback URL before any request leaves the process.
+	var response struct {
+		Success bool
+		Data    struct {
+			TestResults []dto.TestResult `json:"test_results"`
+		}
+	}
+	body := map[string]any{"upstreams": []map[string]any{
+		{"id": 1, "name": "loopback", "base_url": "http://127.0.0.1:3000", "endpoint": "/ratio_config"},
+	}}
+	recorder := modelManagementRequest(t, FetchUpstreamRatios, http.MethodPost, "/api/ratio_sync/fetch", body, &response)
+	require.True(t, response.Success, recorder.Body.String())
+	require.Len(t, response.Data.TestResults, 1)
+	assert.Equal(t, "error", response.Data.TestResults[0].Status, "loopback upstream must be rejected by the SSRF guard")
+	assert.Contains(t, response.Data.TestResults[0].Error, "SSRF")
 }

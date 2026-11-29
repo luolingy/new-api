@@ -171,6 +171,35 @@ func GetSSRFProtectedHTTPClient() *http.Client {
 	return ssrfProtectedHTTPClient
 }
 
+// GetForcedSSRFProtectedHTTPClient returns the SSRF-validated client regardless
+// of the global EnableSSRFProtection switch. Paths that fetch operator- or
+// provider-controlled URLs (image downloads, media proxies) use this so the
+// protection cannot be disabled fleet-wide for one benign reason and silently
+// reopen an internal-network reach.
+func GetForcedSSRFProtectedHTTPClient() *http.Client {
+	if ssrfProtectedHTTPClient == nil {
+		ssrfProtectedHTTPClient = newProtectedFetchHTTPClient()
+	}
+	return ssrfProtectedHTTPClient
+}
+
+// ValidateForcedSSRFProtectedFetchURL enforces the SSRF policy without
+// consulting the global EnableSSRFProtection switch.
+func ValidateForcedSSRFProtectedFetchURL(urlStr string) error {
+	fetchSetting := system_setting.GetFetchSetting()
+	return common.ValidateURLWithFetchSetting(
+		urlStr,
+		true,
+		fetchSetting.AllowPrivateIp,
+		fetchSetting.DomainFilterMode,
+		fetchSetting.IpFilterMode,
+		fetchSetting.DomainList,
+		fetchSetting.IpList,
+		fetchSetting.AllowedPorts,
+		fetchSetting.ApplyIPFilterForDomain,
+	)
+}
+
 func newProxyURLConfig(parsedURL *url.URL) *proxyURLConfig {
 	return &proxyURLConfig{
 		parsedURL: parsedURL,

@@ -21,6 +21,7 @@ import (
 
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/samber/lo"
@@ -287,7 +288,17 @@ func FetchUpstreamRatios(c *gin.Context) {
 		}
 		return dialer.DialContext(ctx, network, addr)
 	}
-	client := &http.Client{Transport: transport}
+	client := &http.Client{
+		Transport: transport,
+		// A redirect must stay inside the SSRF policy, mirroring the fetch
+		// paths that use GetSSRFProtectedHTTPClient.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			return service.ValidateForcedSSRFProtectedFetchURL(req.URL.String())
+		},
+	}
 
 	for _, chn := range upstreams {
 		wg.Add(1)
@@ -314,6 +325,16 @@ func FetchUpstreamRatios(c *gin.Context) {
 				fullURL = chItem.BaseURL + endpoint
 			}
 			isModelsDev := isModelsDevAPIEndpoint(fullURL)
+
+			// The upstream base URL is administrator-supplied input, so enforce
+			// the SSRF fetch policy before the request leaves the process: a
+			// root can no longer point the pricing sync at an internal or cloud
+			// metadata address and read its response back through the gateway.
+			if err := service.ValidateForcedSSRFProtectedFetchURL(fullURL); err != nil {
+				logger.LogWarn(c.Request.Context(), common.LogText("ratio sync upstream rejected: %s", err.Error()))
+				ch <- upstreamResult{Name: chItem.Name, Err: "upstream URL rejected by SSRF policy"}
+				return
+			}
 
 			uniqueName := chItem.Name
 			if chItem.ID != 0 {
