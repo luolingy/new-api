@@ -28,9 +28,11 @@ var localUploadExtensions = map[string]string{
 }
 
 // LocalUploadsDir returns the directory that stores local uploads.
-// UPLOADS_DIR overrides the configured option so containers can mount it.
+// UPLOADS_DIR overrides the configured option so containers can mount it; a
+// non-relative value is ignored so the store cannot be moved out of the
+// deployment tree.
 func LocalUploadsDir() string {
-	if dir := strings.TrimSpace(os.Getenv("UPLOADS_DIR")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv("UPLOADS_DIR")); dir != "" && isConfinableRelativePath(dir) {
 		return filepath.Clean(dir)
 	}
 	return storage_setting.GetStorageSetting().NormalizedLocalDir()

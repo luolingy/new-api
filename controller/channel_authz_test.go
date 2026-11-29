@@ -61,6 +61,37 @@ func TestChannelHasSensitiveChanges(t *testing.T) {
 		assert.True(t, channelHasSensitiveChanges(&updated, origin, map[string]any{"header_override": newHeaderOverride}))
 	})
 
+	t.Run("rate limit changes are sensitive", func(t *testing.T) {
+		originWithLimits := &model.Channel{
+			Type:     1,
+			Models:   "gpt-4o",
+			Group:    "default",
+			RpmLimit: 60,
+			TpmLimit: 10000,
+		}
+
+		assert.True(t, channelHasSensitiveChanges(&PatchChannel{Channel: *originWithLimits}, originWithLimits, map[string]any{
+			"rpm_limit": 0,
+		}), "clearing the rate limit relaxes the shared budget and must need sensitive write")
+		assert.True(t, channelHasSensitiveChanges(&PatchChannel{Channel: *originWithLimits}, originWithLimits, map[string]any{
+			"tpm_limit": 99999,
+		}))
+	})
+
+	t.Run("omitting rate limit fields is not a change", func(t *testing.T) {
+		originWithLimits := &model.Channel{
+			Type:     1,
+			Models:   "gpt-4o",
+			Group:    "default",
+			RpmLimit: 60,
+			TpmLimit: 10000,
+		}
+
+		assert.False(t, channelHasSensitiveChanges(&PatchChannel{Channel: *originWithLimits}, originWithLimits, map[string]any{
+			"models": "gpt-4o,gpt-4o-mini",
+		}))
+	})
+
 	t.Run("omitted sensitive fields do not use zero values", func(t *testing.T) {
 		updated := PatchChannel{}
 		updated.Id = origin.Id

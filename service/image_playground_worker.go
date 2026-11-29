@@ -11,9 +11,11 @@ import (
 	"net"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -32,6 +34,25 @@ const (
 var imagePlaygroundQueue = make(chan string, imagePlaygroundQueueSize)
 
 var imagePlaygroundHTTPClient = &http.Client{Timeout: imagePlaygroundRequestTimeout}
+
+// imagePlaygroundFetchClient downloads untrusted provider-supplied image URLs.
+// It reuses the SSRF-protected transport and only follows redirects that stay
+// inside the SSRF fetch policy, so a generated image cannot point the worker at
+// an internal or cloud-metadata address. It is built lazily because the SSRF
+// client is initialised in InitHttpClient, after package variables are set.
+var (
+	imagePlaygroundFetchClientOnce sync.Once
+	imagePlaygroundFetchClient     *http.Client
+)
+
+func imagePlaygroundFetchClientForRequest() *http.Client {
+	imagePlaygroundFetchClientOnce.Do(func() {
+		client := *GetForcedSSRFProtectedHTTPClient()
+		client.Timeout = 2 * time.Minute
+		imagePlaygroundFetchClient = &client
+	})
+	return imagePlaygroundFetchClient
+}
 
 // StartImagePlaygroundWorker restores persisted tasks and starts the background
 // generator. Tasks keep running while the submitting client is offline.
@@ -371,27 +392,39 @@ func storeImagePlaygroundItems(task *ImagePlaygroundTask, items []imagePlaygroun
 	return assets, nil
 }
 
-func loadImagePlaygroundImageBytes(url string, b64 string) ([]byte, error) {
+func loadImagePlaygroundImageBytes(rawURL string, b64 string) ([]byte, error) {
 	if b64 != "" {
 		return decodeImagePlaygroundBase64(b64)
 	}
-	if url == "" {
+	if rawURL == "" {
 		return nil, fmt.Errorf("上游未返回图片数据")
 	}
-	if strings.HasPrefix(url, "data:") {
-		_, encoded, found := strings.Cut(url, ",")
+	if strings.HasPrefix(rawURL, "data:") {
+		_, encoded, found := strings.Cut(rawURL, ",")
 		if !found {
 			return nil, fmt.Errorf("图片 data URL 格式不正确")
 		}
 		return decodeImagePlaygroundBase64(encoded)
 	}
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") ||
+		parsedURL.Host == "" || parsedURL.User != nil || parsedURL.Fragment != "" {
+		return nil, fmt.Errorf("图片地址格式不正确")
+	}
+	// The provider-supplied URL is untrusted: enforce the SSRF policy and block
+	// redirects that leave it, mirroring the video proxy and plugin fetch paths.
+	// This is forced, independent of the global EnableSSRFProtection switch, so
+	// disabling SSRF protection fleet-wide cannot reopen this download path.
+	if err := ValidateForcedSSRFProtectedFetchURL(parsedURL.String()); err != nil {
+		return nil, fmt.Errorf("图片地址被拒绝: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-	response, err := imagePlaygroundHTTPClient.Do(request)
+	response, err := imagePlaygroundFetchClientForRequest().Do(request)
 	if err != nil {
 		return nil, err
 	}

@@ -75,12 +75,18 @@ func ValidateMode(value string) error {
 	return fmt.Errorf("上传存储方式只能是 auto、local 或 s3")
 }
 
-// ValidateLocalDir accepts an empty value or a directory that does not escape
-// its parent through ".." segments.
+// ValidateLocalDir accepts an empty value (default) or a relative directory
+// that stays inside the working tree. An absolute path is rejected: the local
+// upload store must be confined to the deployment's data directory, otherwise
+// an administrator can point avatar/theme uploads at any directory on the host
+// and write, delete, or serve files there.
 func ValidateLocalDir(value string) error {
 	dir := strings.TrimSpace(value)
 	if dir == "" {
 		return nil
+	}
+	if dir[0] == '/' || dir[0] == '\\' || (len(dir) >= 2 && dir[1] == ':' && isDriveLetter(dir[0])) {
+		return fmt.Errorf("上传目录必须是相对路径，不能指定绝对位置")
 	}
 	if strings.ContainsRune(dir, 0) {
 		return fmt.Errorf("上传目录包含无效字符")
@@ -91,4 +97,8 @@ func ValidateLocalDir(value string) error {
 		}
 	}
 	return nil
+}
+
+func isDriveLetter(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }

@@ -271,6 +271,12 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 		if key == "" {
 			continue
 		}
+		// An explicit "host" override rewrites req.Host and redirects the
+		// upstream request to a vhost the admin did not configure, so refuse
+		// it like the wildcard passthrough rules do.
+		if key == "host" {
+			continue
+		}
 
 		str, ok := v.(string)
 		if !ok {

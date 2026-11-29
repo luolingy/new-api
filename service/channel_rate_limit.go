@@ -57,10 +57,15 @@ return {1, ttl}
 `
 
 // channelTpmAddScript 按渠道累计 TPM（INCRBY + 补写 EXPIRE）。
-// ARGV[1] 允许为负数，用于结算时把预判多算的部分退回。
+// ARGV[1] 允许为负数，用于结算时把预判多算的部分退回；计数不会降到 0 以下，
+// 与内存模式的 clamp 行为保持一致，避免退款把窗口计数打成负数从而放宽限制。
 // 返回 {count, ttlSeconds}。
 var channelTpmAddScript = `
 local count = redis.call('INCRBY', KEYS[1], ARGV[1])
+if count < 0 then
+  redis.call('SET', KEYS[1], 0)
+  count = 0
+end
 if redis.call('TTL', KEYS[1]) < 0 then
   redis.call('EXPIRE', KEYS[1], ARGV[2])
 end
@@ -73,6 +78,9 @@ return {count, redis.call('TTL', KEYS[1])}
 // 返回 {allowed, ttlSeconds, current}。被拒时不修改计数。
 var channelTpmReserveScript = `
 local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+if current < 0 then
+  current = 0
+end
 if current + tonumber(ARGV[1]) > tonumber(ARGV[2]) then
   local ttl = redis.call('TTL', KEYS[1])
   if ttl < 0 then
