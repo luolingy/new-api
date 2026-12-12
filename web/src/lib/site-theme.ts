@@ -90,6 +90,10 @@ export const SITE_THEME_PORTRAIT_VARIABLE =
   '--site-theme-background-image-portrait'
 export const SITE_THEME_POSITION_VARIABLE = '--site-theme-background-position'
 export const SITE_THEME_CARD_OPACITY_VARIABLE = '--site-theme-card-opacity'
+/** Percentage form of the card opacity, precomputed for WebKit compatibility.
+ * `color-mix(in oklch, … calc(var(--x) * 1%), …)` is not parsed by every
+ * WebKit version, so the CSS consumes this ready-to-use `68%` value first. */
+export const SITE_THEME_CARD_ALPHA_VARIABLE = '--site-theme-card-alpha'
 
 /** Clamp an arbitrary value to an integer 0-100, defaulting when unset. */
 export function normalizeCardOpacity(value: unknown): number {
@@ -190,12 +194,17 @@ export function applySiteTheme(theme: SiteTheme, doc?: Document): void {
       SITE_THEME_CARD_OPACITY_VARIABLE,
       String(normalizeCardOpacity(theme.cardOpacity))
     )
+    body.style.setProperty(
+      SITE_THEME_CARD_ALPHA_VARIABLE,
+      `${normalizeCardOpacity(theme.cardOpacity)}%`
+    )
   } else {
     body.removeAttribute(SITE_THEME_BACKGROUND_ATTRIBUTE)
     body.style.removeProperty(SITE_THEME_BACKGROUND_VARIABLE)
     body.style.removeProperty(SITE_THEME_PORTRAIT_VARIABLE)
     body.style.removeProperty(SITE_THEME_POSITION_VARIABLE)
     body.style.removeProperty(SITE_THEME_CARD_OPACITY_VARIABLE)
+    body.style.removeProperty(SITE_THEME_CARD_ALPHA_VARIABLE)
   }
 
   if (wideImage && theme.glassCards) {

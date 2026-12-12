@@ -27,6 +27,7 @@ import {
   sanitizeBackgroundImage,
   SITE_THEME_BACKGROUND_ATTRIBUTE,
   SITE_THEME_BACKGROUND_VARIABLE,
+  SITE_THEME_CARD_ALPHA_VARIABLE,
   SITE_THEME_CARD_OPACITY_VARIABLE,
   SITE_THEME_GLASS_ATTRIBUTE,
   SITE_THEME_PORTRAIT_VARIABLE,
@@ -53,6 +54,7 @@ afterEach(() => {
   document.body.style.removeProperty(SITE_THEME_PORTRAIT_VARIABLE)
   document.body.style.removeProperty(SITE_THEME_POSITION_VARIABLE)
   document.body.style.removeProperty(SITE_THEME_CARD_OPACITY_VARIABLE)
+  document.body.style.removeProperty(SITE_THEME_CARD_ALPHA_VARIABLE)
 })
 
 describe('sanitizeBackgroundImage', () => {
@@ -153,6 +155,18 @@ describe('applySiteTheme', () => {
     )
     expect(bodyVariable(SITE_THEME_POSITION_VARIABLE)).toBe('center')
     expect(bodyVariable(SITE_THEME_CARD_OPACITY_VARIABLE)).toBe('68')
+    expect(bodyVariable(SITE_THEME_CARD_ALPHA_VARIABLE)).toBe('68%')
+  })
+
+  test('precomputes a percentage alpha so WebKit can build translucent panels', () => {
+    applySiteTheme({
+      ...baseTheme,
+      backgroundImage: '/assets/bg.webp',
+      cardOpacity: 42,
+    })
+
+    expect(bodyVariable(SITE_THEME_CARD_OPACITY_VARIABLE)).toBe('42')
+    expect(bodyVariable(SITE_THEME_CARD_ALPHA_VARIABLE)).toBe('42%')
   })
 
   test('reuses the only available image for both variables', () => {
@@ -211,7 +225,9 @@ describe('applySiteTheme', () => {
     expect(document.body.getAttribute(SITE_THEME_GLASS_ATTRIBUTE)).toBeNull()
     expect(bodyVariable(SITE_THEME_BACKGROUND_VARIABLE)).toBe('')
     expect(bodyVariable(SITE_THEME_PORTRAIT_VARIABLE)).toBe('')
+    expect(bodyVariable(SITE_THEME_POSITION_VARIABLE)).toBe('')
     expect(bodyVariable(SITE_THEME_CARD_OPACITY_VARIABLE)).toBe('')
+    expect(bodyVariable(SITE_THEME_CARD_ALPHA_VARIABLE)).toBe('')
   })
 })
 
