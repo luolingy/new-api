@@ -154,11 +154,32 @@ export type SiteSettings = {
   'legal.privacy_policy': string
   HeaderNavModules: string
   SidebarModulesAdmin: string
+  'theme.background_image': string
+  'theme.background_position': string
+  'theme.glass_cards': boolean
+  'theme.card_opacity': number
+  'storage.mode': string
+  'storage.local_dir': string
+  's3.enabled': boolean
+  's3.endpoint': string
+  's3.public_base_url': string
+  's3.region': string
+  's3.bucket': string
+  's3.path_prefix': string
+  's3.force_path_style': boolean
+  's3.accessKey': string
+  's3.secretKey': string
+  'image_playground.enabled': boolean
+  'image_playground.models': string
+  'image_playground.max_reference_images': number
+  'image_playground.max_images_per_task': number
+  'image_playground.retention_days': number
 }
 
 export type AuthSettings = {
   PasswordLoginEnabled: boolean
   PasswordRegisterEnabled: boolean
+  OAuthRegistrationApprovalEnabled: boolean
   EmailVerificationEnabled: boolean
   RegisterEnabled: boolean
   EmailDomainRestrictionEnabled: boolean
@@ -406,6 +427,7 @@ export type SecuritySettings = {
   ModelRequestRateLimitSuccessCount: number
   ModelRequestRateLimitDurationMinutes: number
   ModelRequestRateLimitGroup: string
+  TokenRateLimitRetryAfterSeconds: number
   'fetch_setting.enable_ssrf_protection': boolean
   'fetch_setting.allow_private_ip': boolean
   'fetch_setting.domain_filter_mode': boolean

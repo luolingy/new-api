@@ -225,6 +225,8 @@ export const channelFormSchema = z
     weight: z.number().optional(),
     test_model: z.string().optional(),
     auto_ban: z.number().optional(),
+    rpm_limit: z.number().int().min(0).optional(),
+    tpm_limit: z.number().int().min(0).optional(),
     status: z.number(),
     status_code_mapping: z
       .string()
@@ -273,6 +275,7 @@ export const channelFormSchema = z
     tls_insecure_skip_verify: z.boolean().optional(),
     pass_through_body_enabled: z.boolean().optional(),
     responses_websocket_enabled: z.boolean().optional(),
+    chat_completions_to_responses_enabled: z.boolean().optional(),
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
     // Type-specific settings (stored in settings JSON)
@@ -457,6 +460,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   weight: 0,
   test_model: '',
   auto_ban: 1,
+  rpm_limit: 0,
+  tpm_limit: 0,
   status: CHANNEL_STATUS.ENABLED,
   status_code_mapping: '',
   tag: '',
@@ -531,6 +536,7 @@ export function transformChannelToFormDefaults(
     tls_insecure_skip_verify: false,
     pass_through_body_enabled: false,
     responses_websocket_enabled: false,
+    chat_completions_to_responses_enabled: undefined as boolean | undefined,
     system_prompt: '',
     system_prompt_override: false,
   }
@@ -559,6 +565,10 @@ export function transformChannelToFormDefaults(
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         responses_websocket_enabled:
           parsed.responses_websocket_enabled === true,
+        chat_completions_to_responses_enabled:
+          typeof parsed.chat_completions_to_responses_enabled === 'boolean'
+            ? parsed.chat_completions_to_responses_enabled
+            : undefined,
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
       }
@@ -653,6 +663,8 @@ export function transformChannelToFormDefaults(
     weight: channel.weight || 0,
     test_model: channel.test_model || '',
     auto_ban: channel.auto_ban ?? 1,
+    rpm_limit: channel.rpm_limit ?? 0,
+    tpm_limit: channel.tpm_limit ?? 0,
     status: channel.status,
     status_code_mapping: channel.status_code_mapping || '',
     tag: channel.tag || '',
@@ -716,6 +728,8 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     thinking_to_content: formData.thinking_to_content || false,
     proxy: formData.proxy?.trim() || '',
     pass_through_body_enabled: formData.pass_through_body_enabled === true,
+    chat_completions_to_responses_enabled:
+      formData.chat_completions_to_responses_enabled,
     // A plugin channel shows the switch only when its plugin can serve it.
     responses_websocket_enabled:
       (supportsResponsesWebSocket(formData.type) ||
@@ -951,6 +965,8 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
     weight: formData.weight || null,
     test_model: formData.test_model || null,
     auto_ban: formData.auto_ban ?? 1,
+    rpm_limit: formData.rpm_limit ?? 0,
+    tpm_limit: formData.tpm_limit ?? 0,
     status: formData.status,
     status_code_mapping: formData.status_code_mapping || null,
     tag: formData.tag || null,
@@ -999,6 +1015,8 @@ export function transformFormDataToUpdatePayload(
     weight: formData.weight ?? 0,
     test_model: formData.test_model || null,
     auto_ban: formData.auto_ban ?? 1,
+    rpm_limit: formData.rpm_limit ?? 0,
+    tpm_limit: formData.tpm_limit ?? 0,
     status_code_mapping: formData.status_code_mapping || null,
     tag: formData.tag || null,
     remark: formData.remark || '',

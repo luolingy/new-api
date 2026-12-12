@@ -227,6 +227,7 @@ import {
 } from '../dialogs/passthrough-warning-dialog'
 import { PluginLoginDialog } from '../dialogs/plugin-login-dialog'
 import { StatusCodeRiskDialog } from '../dialogs/status-code-risk-dialog'
+import { HeaderPresetButtons } from '../header-preset-buttons'
 import {
   ModelMappingBatchDialog,
   type ModelMappingBatchResult,
@@ -343,6 +344,7 @@ const SENSITIVE_FORM_FIELDS = [
   'tls_insecure_skip_verify',
   'pass_through_body_enabled',
   'responses_websocket_enabled',
+  'chat_completions_to_responses_enabled',
   'system_prompt',
   'system_prompt_override',
   'allow_service_tier',
@@ -2401,6 +2403,58 @@ export function ChannelMutateDrawer({
         />
       </div>
 
+      <div className='grid gap-4 sm:grid-cols-2'>
+        <FormField
+          control={form.control}
+          name='rpm_limit'
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>{t('Requests per minute')}</FormLabel>
+              <FormControl>
+                <Input
+                  type='number'
+                  min={0}
+                  step={1}
+                  placeholder='0'
+                  {...field}
+                  value={field.value ?? 0}
+                  onChange={(e) => field.onChange(Number(e.target.value))}
+                />
+              </FormControl>
+              <FormDescription>
+                {t('Maximum requests per minute, 0 = unlimited')}
+              </FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name='tpm_limit'
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>{t('Tokens per minute')}</FormLabel>
+              <FormControl>
+                <Input
+                  type='number'
+                  min={0}
+                  step={1}
+                  placeholder='0'
+                  {...field}
+                  value={field.value ?? 0}
+                  onChange={(e) => field.onChange(Number(e.target.value))}
+                />
+              </FormControl>
+              <FormDescription>
+                {t('Maximum tokens per minute, 0 = unlimited')}
+              </FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+      </div>
+
       <FormField
         control={form.control}
         name='test_model'
@@ -3045,6 +3099,11 @@ export function ChannelMutateDrawer({
                   heightClassName='h-40 min-h-40 max-h-40'
                 />
               </FormControl>
+              <HeaderPresetButtons
+                value={field.value}
+                onChange={field.onChange}
+                disabled={sensitiveLocked || isSubmitting}
+              />
               <FormDescription className='text-xs'>
                 {t('Supported variables')}:{' '}
                 <code className='bg-muted rounded px-1 py-0.5'>

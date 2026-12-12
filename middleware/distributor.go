@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,6 +41,22 @@ func Distribute() func(c *gin.Context) {
 			}
 		}()
 		requestPath := common.NormalizeRelayPath(c.Request.URL.Path)
+
+		// 每令牌 RPM/TPM 限制：仅在 TokenAuth 已设置 token_id 时生效
+		//（/pg 等 UserAuth 路径 token_id 为 0，自动放行）。
+		tokenId := common.GetContextKeyInt(c, constant.ContextKeyTokenId)
+		if tokenId != 0 {
+			allowed, retryAfter := service.TokenRateLimitPass(c, tokenId, c.GetInt("token_rpm_limit"), c.GetInt("token_tpm_limit"), estimateTokenRateLimitInput(c))
+			if !allowed {
+				c.Header("Retry-After", strconv.FormatInt(retryAfter, 10))
+				abortWithOpenAiMessage(c, http.StatusTooManyRequests, i18n.T(c, i18n.MsgTokenRateLimitReached, map[string]any{
+					"Requests":   c.GetInt("token_rpm_limit"),
+					"Tokens":     c.GetInt("token_tpm_limit"),
+					"RetryAfter": retryAfter,
+				}))
+				return
+			}
+		}
 		constraints := service.GetChannelConstraints(c)
 		constraints.AddFilter(taskdto.ChannelFilter{
 			Kind:        taskdto.FilterRequestPath,
@@ -133,6 +150,23 @@ func Distribute() func(c *gin.Context) {
 		}
 		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
 		SetupContextForSelectedChannel(c, channel, modelRequest.Model)
+		// 每渠道 RPM/TPM 限制：必须在渠道选中之后才能检查。limits 存入
+		// 上下文，结算时据此把实际 token 计入该渠道的窗口。
+		if channel != nil {
+			c.Set("channel_rpm_limit", channel.RpmLimit)
+			c.Set("channel_tpm_limit", channel.TpmLimit)
+			allowed, retryAfter := service.ChannelRateLimitPass(c, channel.Id, channel.RpmLimit, channel.TpmLimit, estimateChannelRateLimitInput(c, channel.TpmLimit))
+			if !allowed {
+				c.Header("Retry-After", strconv.FormatInt(retryAfter, 10))
+				abortWithOpenAiMessage(c, http.StatusTooManyRequests, i18n.T(c, i18n.MsgChannelRateLimitReached, map[string]any{
+					"Channel":    channel.Name,
+					"Requests":   channel.RpmLimit,
+					"Tokens":     channel.TpmLimit,
+					"RetryAfter": retryAfter,
+				}))
+				return
+			}
+		}
 		c.Next()
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {
 			service.RecordChannelAffinity(c, channel.Id)
@@ -420,6 +454,53 @@ func getJSONStringValue(result ojson.Result, field string) (string, error) {
 		return "", fmt.Errorf("field %s must be a string", field)
 	}
 	return result.String(), nil
+}
+
+// estimateTokenRateLimitInput returns the estimated prompt tokens of the current
+// request so the per-token TPM admission check can reject an oversized request
+// before it is forwarded. It returns 0 when the limit is off or the body cannot
+// be read, which keeps the cheaper "already over limit" check in charge.
+func estimateTokenRateLimitInput(c *gin.Context) int {
+	if c.GetInt("token_tpm_limit") <= 0 {
+		return 0
+	}
+	storage, err := common.GetRequestBody(c)
+	if err != nil {
+		return 0
+	}
+	bodyStorage, ok := storage.(common.BodyStorage)
+	if !ok {
+		return 0
+	}
+	body, err := bodyStorage.Bytes()
+	if err != nil {
+		return 0
+	}
+	return service.EstimateRequestInputTokens(body)
+}
+
+// estimateChannelRateLimitInput returns the estimated prompt tokens of the
+// current request so the per-channel TPM admission check can reject an oversized
+// request before it is forwarded. It returns 0 when the channel TPM limit is off
+// or the body cannot be read, which keeps the cheaper "already over limit" check
+// in charge.
+func estimateChannelRateLimitInput(c *gin.Context, tpmLimit int) int {
+	if tpmLimit <= 0 {
+		return 0
+	}
+	storage, err := common.GetRequestBody(c)
+	if err != nil {
+		return 0
+	}
+	bodyStorage, ok := storage.(common.BodyStorage)
+	if !ok {
+		return 0
+	}
+	body, err := bodyStorage.Bytes()
+	if err != nil {
+		return 0
+	}
+	return service.EstimateRequestInputTokens(body)
 }
 
 func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {

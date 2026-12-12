@@ -11,10 +11,14 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/image_playground_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/setting/s3_setting"
+	"github.com/QuantumNous/new-api/setting/storage_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/QuantumNous/new-api/setting/theme_setting"
 	"gorm.io/gorm"
 )
 
@@ -41,6 +45,7 @@ func InitOptionMap() {
 	common.OptionMap["ImageDownloadPermission"] = strconv.Itoa(common.ImageDownloadPermission)
 	common.OptionMap["PasswordLoginEnabled"] = strconv.FormatBool(common.PasswordLoginEnabled)
 	common.OptionMap["PasswordRegisterEnabled"] = strconv.FormatBool(common.PasswordRegisterEnabled)
+	common.OptionMap["OAuthRegistrationApprovalEnabled"] = strconv.FormatBool(common.OAuthRegistrationApprovalEnabled)
 	common.OptionMap["EmailVerificationEnabled"] = strconv.FormatBool(common.EmailVerificationEnabled)
 	common.OptionMap["GitHubOAuthEnabled"] = strconv.FormatBool(common.GitHubOAuthEnabled)
 	common.OptionMap["LinuxDOOAuthEnabled"] = strconv.FormatBool(common.LinuxDOOAuthEnabled)
@@ -153,6 +158,7 @@ func InitOptionMap() {
 	common.OptionMap["ModelRequestRateLimitDurationMinutes"] = strconv.Itoa(setting.ModelRequestRateLimitDurationMinutes)
 	common.OptionMap["ModelRequestRateLimitSuccessCount"] = strconv.Itoa(setting.ModelRequestRateLimitSuccessCount)
 	common.OptionMap["ModelRequestRateLimitGroup"] = setting.ModelRequestRateLimitGroup2JSONString()
+	common.OptionMap["TokenRateLimitRetryAfterSeconds"] = strconv.Itoa(setting.TokenRateLimitRetryAfterSeconds)
 	common.OptionMap["ModelRatio"] = ratio_setting.ModelRatio2JSONString()
 	common.OptionMap["ModelPrice"] = ratio_setting.ModelPrice2JSONString()
 	common.OptionMap["CacheRatio"] = ratio_setting.CacheRatio2JSONString()
@@ -284,6 +290,39 @@ func validateOptionValue(key string, value string) error {
 	}
 	if key == "MaxTokenAutoGroups" {
 		return setting.ValidateMaxTokenAutoGroups(value)
+	}
+	if key == "theme.background_image" {
+		return theme_setting.ValidateBackgroundImageURL(value)
+	}
+	if key == "theme.background_position" {
+		return theme_setting.ValidateBackgroundPosition(value)
+	}
+	if key == "theme.card_opacity" {
+		return theme_setting.ValidateCardOpacity(value)
+	}
+	switch key {
+	case "s3.endpoint":
+		return s3_setting.ValidateEndpoint(value)
+	case "s3.public_base_url":
+		return s3_setting.ValidatePublicBaseURL(value)
+	case "s3.bucket":
+		return s3_setting.ValidateBucket(value)
+	case "s3.region":
+		return s3_setting.ValidateRegion(value)
+	case "s3.path_prefix":
+		return s3_setting.ValidatePathPrefix(value)
+	case "storage.mode":
+		return storage_setting.ValidateMode(value)
+	case "storage.local_dir":
+		return storage_setting.ValidateLocalDir(value)
+	case "image_playground.models":
+		return image_playground_setting.ValidateModels(value)
+	case "image_playground.max_reference_images":
+		return image_playground_setting.ValidateMaxReferenceImages(value)
+	case "image_playground.max_images_per_task":
+		return image_playground_setting.ValidateMaxImagesPerTask(value)
+	case "image_playground.retention_days":
+		return image_playground_setting.ValidateRetentionDays(value)
 	}
 	return nil
 }
@@ -421,6 +460,8 @@ func updateOptionMap(key string, value string) (err error) {
 		switch key {
 		case "PasswordRegisterEnabled":
 			common.PasswordRegisterEnabled = boolValue
+		case "OAuthRegistrationApprovalEnabled":
+			common.OAuthRegistrationApprovalEnabled = boolValue
 		case "PasswordLoginEnabled":
 			common.PasswordLoginEnabled = boolValue
 		case "EmailVerificationEnabled":
@@ -663,6 +704,11 @@ func updateOptionMap(key string, value string) (err error) {
 		setting.ModelRequestRateLimitSuccessCount, _ = strconv.Atoi(value)
 	case "ModelRequestRateLimitGroup":
 		err = setting.UpdateModelRequestRateLimitGroupByJSONString(value)
+	case "TokenRateLimitRetryAfterSeconds":
+		setting.TokenRateLimitRetryAfterSeconds, _ = strconv.Atoi(value)
+		if setting.TokenRateLimitRetryAfterSeconds < 0 {
+			setting.TokenRateLimitRetryAfterSeconds = 0
+		}
 	case "RetryTimes":
 		common.RetryTimes, _ = strconv.Atoi(value)
 	case "DataExportInterval":

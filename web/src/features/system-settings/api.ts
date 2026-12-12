@@ -44,6 +44,27 @@ export async function updateSystemOption(request: UpdateOptionRequest) {
   return res.data
 }
 
+export async function testS3Connection() {
+  const res = await api.post<{ success: boolean; message?: string }>(
+    '/api/option/s3/test'
+  )
+  return res.data
+}
+
+export async function uploadThemeBackground(
+  file: File
+): Promise<UpdateOptionResponse & { data?: { background_image?: string } }> {
+  const formData = new FormData()
+  formData.append('file', file, file.name || 'background')
+  const res = await api.post('/api/option/theme/background', formData)
+  return res.data
+}
+
+export async function removeThemeBackground() {
+  const res = await api.delete('/api/option/theme/background')
+  return res.data
+}
+
 export async function updatePasskeyDomains(
   request: UpdatePasskeyDomainsRequest
 ) {

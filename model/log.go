@@ -77,6 +77,9 @@ type Log struct {
 	RequestId         string `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
 	UpstreamRequestId string `json:"upstream_request_id,omitempty" gorm:"type:varchar(128);index:idx_logs_upstream_request_id;default:''"`
 	Other             string `json:"other"`
+	// AvatarURL is a transient display-only field populated when a log list is
+	// rendered for the usage-logs table. It is never persisted.
+	AvatarURL string `json:"avatar_url,omitempty" gorm:"-"`
 }
 
 // don't use iota, avoid change log type value
@@ -109,6 +112,40 @@ func clickHouseLogOrder(prefix string) string {
 func assignDisplayLogIds(logs []*Log, startIdx int) {
 	for i := range logs {
 		logs[i].Id = startIdx + i + 1
+	}
+}
+
+// AttachLogAvatars fills the transient AvatarURL field of each log row from the
+// owners' current settings, using a single query over the distinct user ids on
+// the page. Failures are ignored: a missing avatar simply falls back to the
+// client-rendered initials badge.
+func AttachLogAvatars(logs []*Log) {
+	if len(logs) == 0 {
+		return
+	}
+	ids := make([]int, 0, len(logs))
+	seen := make(map[int]struct{}, len(logs))
+	for _, log := range logs {
+		if log == nil || log.UserId == 0 {
+			continue
+		}
+		if _, ok := seen[log.UserId]; ok {
+			continue
+		}
+		seen[log.UserId] = struct{}{}
+		ids = append(ids, log.UserId)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	avatars := GetUserAvatarsByIds(ids)
+	for _, log := range logs {
+		if log == nil {
+			continue
+		}
+		if url, ok := avatars[log.UserId]; ok {
+			log.AvatarURL = url
+		}
 	}
 }
 
@@ -322,6 +359,26 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 	}
 }
 
+// logOtherCacheWriteTokens returns the normalized cache-write total recorded in
+// a log entry. Text relays publish cache_write_tokens, while Claude relays
+// publish cache_creation_tokens plus an optional 5m/1h split, so the statistics
+// reader accepts both and never double counts the split against the total.
+func logOtherCacheWriteTokens(other *LogOther) int {
+	if other == nil {
+		return 0
+	}
+	if writeTokens, _ := other.public["cache_write_tokens"].(int); writeTokens > 0 {
+		return writeTokens
+	}
+	total, _ := other.public["cache_creation_tokens"].(int)
+	split5m, _ := other.public["cache_creation_tokens_5m"].(int)
+	split1h, _ := other.public["cache_creation_tokens_1h"].(int)
+	if split5m > 0 || split1h > 0 {
+		return max(total, split5m+split1h)
+	}
+	return total
+}
+
 type RecordConsumeLogParams struct {
 	ChannelId        int               `json:"channel_id"`
 	PromptTokens     int               `json:"prompt_tokens"`
@@ -393,9 +450,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		var cacheReadTokens, cacheCreationTokens int
 		if other != nil {
 			cacheReadTokens, _ = other.public["cache_tokens"].(int)
-			// The settlement path already normalizes the cache creation total.
-			// Do not add the 5m/1h breakdown again or infer tokens from prices.
-			cacheCreationTokens, _ = other.public["cache_write_tokens"].(int)
+			cacheCreationTokens = logOtherCacheWriteTokens(other)
 		}
 		LogQuotaData(QuotaDataLogParams{
 			UserID:              userId,
