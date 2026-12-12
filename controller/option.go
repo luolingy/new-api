@@ -207,6 +207,12 @@ func UpdateOption(c *gin.Context) {
 			common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")
 			return
 		}
+	case "fetch_setting.enable_ssrf_protection":
+		// SSRF 防护开关不允许通过 API 关闭；如需修改请使用 CLI flag 或配置文件
+		if option.Value.(string) == "false" {
+			common.ApiErrorT(c, "SSRF protection cannot be disabled through the settings API. Use the CLI flag or config file to change this value.")
+			return
+		}
 	default:
 		if isPaymentComplianceOptionKey(option.Key) {
 			common.ApiErrorT(c, "Compliance confirmation fields cannot be changed through the general settings API")

@@ -50,6 +50,7 @@ const STATUS_RELATED_KEYS = new Set([
   'QuotaRemindEnabled',
   'QuotaRemindThreshold',
   'theme.background_image',
+  'theme.background_image_portrait',
   'theme.background_position',
   'theme.glass_cards',
   'theme.card_opacity',

@@ -291,7 +291,7 @@ func validateOptionValue(key string, value string) error {
 	if key == "MaxTokenAutoGroups" {
 		return setting.ValidateMaxTokenAutoGroups(value)
 	}
-	if key == "theme.background_image" {
+	if key == "theme.background_image" || key == "theme.background_image_portrait" {
 		return theme_setting.ValidateBackgroundImageURL(value)
 	}
 	if key == "theme.background_position" {

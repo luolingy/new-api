@@ -62,6 +62,21 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hostty
 	return groupRatioInfo
 }
 
+// ChannelModelPriceRatio returns the multiplier the current channel applies to
+// a model's price, or 1 when the channel keeps the global price. It reads the
+// channel settings captured for this attempt, so no channel lookup happens on
+// the relay path.
+func ChannelModelPriceRatio(info *relaycommon.RelayInfo, modelName string) float64 {
+	if info == nil || info.ChannelMeta == nil {
+		return 1
+	}
+	ratio, ok := info.ChannelMeta.ChannelOtherSettings.ModelPriceRatio(modelName)
+	if !ok {
+		return 1
+	}
+	return ratio
+}
+
 func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (hosttypes.PriceData, error) {
 	if info != nil {
 		if matched := resolveBillingModelName(info.GetOriginModelName()); matched != "" && matched != info.OriginModelName {
@@ -70,12 +85,16 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	}
 	billingModelName := info.GetBillingModelName()
 	modelPrice, usePrice := ratio_setting.GetModelPrice(billingModelName, false)
+	// A channel may price the same model differently. Scaling the unit price
+	// here keeps every derived quantity (pre-consume, image count, settlement,
+	// consume log) on the channel's price.
+	channelPriceRatio := ChannelModelPriceRatio(info, billingModelName)
 
 	groupRatioInfo := HandleGroupRatio(c, info)
 
 	// Check if this model uses tiered_expr billing
 	if billing_setting.GetBillingMode(billingModelName) == billing_setting.BillingModeTieredExpr {
-		return modelPriceHelperTiered(c, info, billingModelName, promptTokens, groupRatioInfo)
+		return modelPriceHelperTiered(c, info, billingModelName, promptTokens, groupRatioInfo, channelPriceRatio)
 	}
 
 	var preConsumedQuota int
@@ -118,6 +137,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		imageRatio, _ = ratio_setting.GetImageRatio(billingModelName)
 		audioRatio = ratio_setting.GetAudioRatio(billingModelName)
 		audioCompletionRatio = ratio_setting.GetAudioCompletionRatio(billingModelName)
+		modelRatio *= channelPriceRatio
 		ratio := modelRatio * groupRatioInfo.GroupRatio
 		quota, err := common.QuotaFromFloatStrict(preConsumedTokens * ratio)
 		if err != nil {
@@ -131,6 +151,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		if meta.ImagePriceRatio != 0 {
 			modelPrice = modelPrice * meta.ImagePriceRatio
 		}
+		modelPrice *= channelPriceRatio
 		if _, image := info.Request.(*dto.ImageRequest); image {
 			info.ImageQuotaBeforeGroup = modelPrice * common.QuotaPerUnit
 		}
@@ -234,6 +255,16 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 				return hosttypes.PriceData{}, modelPriceNotConfiguredError(c, matchName, info.UserId)
 			}
 		}
+	}
+
+	// A channel may price the same model differently: scale the per-call unit
+	// price (or the ratio a per-call reservation derives from) so the
+	// reservation, the task settlement and the log all agree.
+	channelPriceRatio := ChannelModelPriceRatio(info, info.OriginModelName)
+	if usePrice {
+		modelPrice *= channelPriceRatio
+	} else {
+		modelRatio *= channelPriceRatio
 	}
 
 	var quota int
@@ -341,7 +372,7 @@ func resolveBillingModelName(origin string) string {
 	return matched
 }
 
-func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billingModelName string, promptTokens int, groupRatioInfo hosttypes.GroupRatioInfo) (hosttypes.PriceData, error) {
+func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billingModelName string, promptTokens int, groupRatioInfo hosttypes.GroupRatioInfo, channelPriceRatio float64) (hosttypes.PriceData, error) {
 	exprStr, ok := billing_setting.GetBillingExpr(billingModelName)
 	if !ok {
 		return hosttypes.PriceData{}, fmt.Errorf("model %s is configured as tiered_expr but has no billing expression", billingModelName)
@@ -404,6 +435,10 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 
 	// Expression coefficients are $/1M tokens prices; convert to quota the same way per-call billing does.
 	quotaBeforeGroup := rawCost / 1_000_000 * common.QuotaPerUnit
+	// A channel may price the same model differently: scale the expression's
+	// USD result. Settlement re-applies this from the frozen snapshot, so the
+	// reservation and the final charge stay on the channel's price.
+	quotaBeforeGroup *= channelPriceRatio
 	// Scale the reservation, preserving the expression's context-length tier
 	// and leaving actual settlement and fixed request prices unchanged.
 	if trace.BillingUnit != billingexpr.BillingUnitRequest {
@@ -439,6 +474,7 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 		EstimatedFixedPrice:       trace.FixedPrice,
 		QuotaPerUnit:              common.QuotaPerUnit,
 		ExprVersion:               billingexpr.ExprVersion(exprStr),
+		ChannelPriceRatio:         channelPriceRatio,
 	}
 	info.TieredBillingSnapshot = snapshot
 	info.BillingRequestInput = &requestInput

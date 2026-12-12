@@ -18,23 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
 
-import { Button } from '@/components/ui/button'
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from '@/components/ui/form'
-import { Input } from '@/components/ui/input'
+import { Form } from '@/components/ui/form'
 import { Slider } from '@/components/ui/slider'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
@@ -42,6 +32,8 @@ import {
   normalizeBackgroundPosition,
   normalizeCardOpacity,
   sanitizeBackgroundImage,
+  type SiteTheme,
+  type SiteThemeImageVariant,
 } from '@/lib/site-theme'
 import { STATUS_QUERY_KEY, STATUS_STORAGE_KEY } from '@/lib/status-query'
 
@@ -53,19 +45,21 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import {
+  ThemeBackgroundField,
+  type ThemeBackgroundFormValues,
+} from './theme-background-field'
 
 type SiteThemeSectionProps = {
   backgroundImage: string
+  portraitImage: string
   backgroundPosition: string
   glassCards: boolean
   cardOpacity: number
 }
 
-type SiteThemeFormValues = {
-  backgroundImage: string
-}
-
 const BACKGROUND_IMAGE_OPTION = 'theme.background_image'
+const PORTRAIT_IMAGE_OPTION = 'theme.background_image_portrait'
 const BACKGROUND_POSITION_OPTION = 'theme.background_position'
 const GLASS_CARDS_OPTION = 'theme.glass_cards'
 const CARD_OPACITY_OPTION = 'theme.card_opacity'
@@ -101,9 +95,9 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
   const [cardOpacity, setCardOpacity] = useState(
     normalizeCardOpacity(props.cardOpacity)
   )
-  const [uploading, setUploading] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const form = useForm<SiteThemeFormValues>({
+  const [uploadingVariant, setUploadingVariant] =
+    useState<SiteThemeImageVariant | null>(null)
+  const form = useForm<ThemeBackgroundFormValues>({
     resolver: zodResolver(
       z.object({
         backgroundImage: z
@@ -115,14 +109,29 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
               error: t('Must be an http(s) URL or a path starting with /'),
             }
           ),
+        portraitImage: z
+          .string()
+          .refine(
+            (value) =>
+              value.trim() === '' || sanitizeBackgroundImage(value) !== '',
+            {
+              error: t('Must be an http(s) URL or a path starting with /'),
+            }
+          ),
       })
     ),
-    defaultValues: { backgroundImage: props.backgroundImage },
+    defaultValues: {
+      backgroundImage: props.backgroundImage,
+      portraitImage: props.portraitImage,
+    },
   })
 
   useEffect(() => {
-    form.reset({ backgroundImage: props.backgroundImage })
-  }, [props.backgroundImage, form])
+    form.reset({
+      backgroundImage: props.backgroundImage,
+      portraitImage: props.portraitImage,
+    })
+  }, [props.backgroundImage, props.portraitImage, form])
 
   useEffect(() => {
     setGlassCards(props.glassCards)
@@ -136,9 +145,12 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
     setCardOpacity(normalizeCardOpacity(props.cardOpacity))
   }, [props.cardOpacity])
 
+  /** Server-side switch: either image alone keeps the site theme active. */
+  const hasBackground = Boolean(props.backgroundImage || props.portraitImage)
+
   /**
-   * Persist the saved theme straight into the shared `/api/status` cache and
-   * its localStorage snapshot, then apply it to `<body>`.
+   * Persist the theme straight into the shared `/api/status` cache and its
+   * localStorage snapshot, then apply it to `<body>`.
    *
    * Without this, the immediate `applySiteTheme` preview is fragile: any
    * `/api/status` refetch that resolves with the pre-save payload (an in-flight
@@ -147,17 +159,21 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
    * disappears" symptom. Seeding the cache first guarantees every later status
    * apply observes the value we just saved.
    */
-  const seedStatusTheme = (
-    backgroundImage: string,
-    backgroundPos: string,
-    glassCardsEnabled: boolean,
-    opacity: number
-  ) => {
+  const previewTheme = (overrides: Partial<SiteTheme>) => {
+    const theme: SiteTheme = {
+      backgroundImage: props.backgroundImage,
+      portraitImage: props.portraitImage,
+      backgroundPosition,
+      glassCards,
+      cardOpacity,
+      ...overrides,
+    }
     const siteTheme = {
-      background_image: backgroundImage,
-      background_position: backgroundPos,
-      glass_cards: glassCardsEnabled,
-      card_opacity: opacity,
+      background_image: theme.backgroundImage,
+      background_image_portrait: theme.portraitImage,
+      background_position: theme.backgroundPosition,
+      glass_cards: theme.glassCards,
+      card_opacity: theme.cardOpacity,
     }
     queryClient.setQueryData<Record<string, unknown> | null>(
       STATUS_QUERY_KEY,
@@ -173,33 +189,33 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
     } catch {
       /* Storage can be unavailable (private mode); the cache seed still holds. */
     }
+    applySiteTheme(theme)
   }
 
-  const previewTheme = (
-    image: string,
-    position: string,
-    glass: boolean,
-    opacity: number
-  ) => {
-    seedStatusTheme(image, position, glass, opacity)
-    applySiteTheme({
-      backgroundImage: image,
-      backgroundPosition: position,
-      glassCards: glass,
-      cardOpacity: opacity,
+  const onSubmit = async (values: ThemeBackgroundFormValues) => {
+    const nextImage = values.backgroundImage.trim()
+    const nextPortrait = values.portraitImage.trim()
+    const imageChanged = nextImage !== props.backgroundImage
+    const portraitChanged = nextPortrait !== props.portraitImage
+    if (!imageChanged && !portraitChanged) return
+    if (imageChanged) {
+      await updateOption.mutateAsync({
+        key: BACKGROUND_IMAGE_OPTION,
+        value: nextImage,
+      })
+    }
+    if (portraitChanged) {
+      await updateOption.mutateAsync({
+        key: PORTRAIT_IMAGE_OPTION,
+        value: nextPortrait,
+      })
+    }
+    // Pin the saved values before previewing so a racing stale status response
+    // cannot clear them back to the previous images.
+    previewTheme({
+      backgroundImage: nextImage,
+      portraitImage: nextPortrait,
     })
-  }
-
-  const onSubmit = async (values: SiteThemeFormValues) => {
-    const normalized = values.backgroundImage.trim()
-    if (normalized === props.backgroundImage) return
-    await updateOption.mutateAsync({
-      key: BACKGROUND_IMAGE_OPTION,
-      value: normalized,
-    })
-    // Pin the saved value before previewing so a racing stale status response
-    // cannot clear it back to the previous image.
-    previewTheme(normalized, backgroundPosition, glassCards, cardOpacity)
   }
 
   const handleGlassCardsChange = (checked: boolean) => {
@@ -209,9 +225,7 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
     // control keeps matching the persisted option.
     updateOption
       .mutateAsync({ key: GLASS_CARDS_OPTION, value: checked })
-      .then(() =>
-        previewTheme(props.backgroundImage, backgroundPosition, checked, cardOpacity)
-      )
+      .then(() => previewTheme({ glassCards: checked }))
       .catch(() => setGlassCards(previousGlassCards))
   }
 
@@ -222,9 +236,7 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
     setBackgroundPosition(normalized)
     updateOption
       .mutateAsync({ key: BACKGROUND_POSITION_OPTION, value: normalized })
-      .then(() =>
-        previewTheme(props.backgroundImage, normalized, glassCards, cardOpacity)
-      )
+      .then(() => previewTheme({ backgroundPosition: normalized }))
       .catch(() => setBackgroundPosition(previous))
   }
 
@@ -236,12 +248,7 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
   const previewCardOpacity = (next: number) => {
     const normalized = normalizeCardOpacity(next)
     setCardOpacity(normalized)
-    previewTheme(
-      props.backgroundImage,
-      backgroundPosition,
-      glassCards,
-      normalized
-    )
+    previewTheme({ cardOpacity: normalized })
   }
 
   const commitCardOpacity = (next: number) => {
@@ -257,54 +264,61 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
    * new background. The upload endpoint already persisted the option, so this
    * only mirrors the returned URL into the UI and the shared status cache.
    */
-  const applyUploadedBackground = (url: string) => {
+  const applyUploadedBackground = (
+    variant: SiteThemeImageVariant,
+    url: string
+  ) => {
+    if (variant === 'portrait') {
+      form.setValue('portraitImage', url, { shouldDirty: false })
+      previewTheme({ portraitImage: url })
+      return
+    }
     form.setValue('backgroundImage', url, { shouldDirty: false })
-    previewTheme(url, backgroundPosition, glassCards, cardOpacity)
+    previewTheme({ backgroundImage: url })
   }
 
-  const handleBackgroundFileChange = async (
-    event: React.ChangeEvent<HTMLInputElement>
+  const handleBackgroundFileSelect = async (
+    variant: SiteThemeImageVariant,
+    file: File
   ) => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (!file) return
-    setUploading(true)
+    setUploadingVariant(variant)
     try {
-      const result = await uploadThemeBackground(file)
+      const result = await uploadThemeBackground(file, variant)
       if (!result.success) {
         handleServerError(result, t('Failed to upload image'))
         return
       }
-      const url = result.data?.background_image ?? ''
-      if (url) {
-        applyUploadedBackground(url)
-        // Keep the settings cache fresh so re-opening the section shows the URL.
-        queryClient.invalidateQueries({ queryKey: ['system-options'] })
-        toast.success(t('Image uploaded'))
-      }
+      const url = result.data?.url ?? ''
+      if (!url) return
+      applyUploadedBackground(variant, url)
+      // Keep the settings cache fresh so re-opening the section shows the URL.
+      queryClient.invalidateQueries({ queryKey: ['system-options'] })
+      toast.success(t('Image uploaded'))
     } catch (error) {
       handleServerError(error, t('Failed to upload image'))
     } finally {
-      setUploading(false)
+      setUploadingVariant(null)
     }
   }
 
-  const handleRemoveBackground = async () => {
-    if (!props.backgroundImage) return
-    setUploading(true)
+  const handleRemoveBackground = async (variant: SiteThemeImageVariant) => {
+    const saved =
+      variant === 'portrait' ? props.portraitImage : props.backgroundImage
+    if (!saved) return
+    setUploadingVariant(variant)
     try {
-      const result = await removeThemeBackground()
+      const result = await removeThemeBackground(variant)
       if (!result.success) {
         handleServerError(result, t('Failed to remove image'))
         return
       }
-      applyUploadedBackground('')
+      applyUploadedBackground(variant, '')
       queryClient.invalidateQueries({ queryKey: ['system-options'] })
       toast.success(t('Image removed'))
     } catch (error) {
       handleServerError(error, t('Failed to remove image'))
     } finally {
-      setUploading(false)
+      setUploadingVariant(null)
     }
   }
 
@@ -317,60 +331,40 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
             isSaving={updateOption.isPending}
             saveLabel='Save site theme'
           />
-          <FormField
+          <ThemeBackgroundField
             control={form.control}
             name='backgroundImage'
-            render={({ field }) => (
-              <FormItem className='lg:col-span-2'>
-                <FormLabel>{t('Background image URL')}</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder={t('https://example.com/background.jpg')}
-                    autoComplete='off'
-                    {...field}
-                  />
-                </FormControl>
-                <div className='flex flex-wrap items-center gap-2'>
-                  <input
-                    ref={fileInputRef}
-                    type='file'
-                    accept='image/png,image/jpeg,image/webp'
-                    className='hidden'
-                    onChange={handleBackgroundFileChange}
-                  />
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    disabled={uploading}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    {uploading ? t('Uploading...') : t('Upload image')}
-                  </Button>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='sm'
-                    disabled={uploading || !props.backgroundImage}
-                    onClick={handleRemoveBackground}
-                  >
-                    {t('Remove image')}
-                  </Button>
-                </div>
-                <FormDescription>
-                  {t(
-                    'Upload an image file (stored on this site) or paste a URL. Leave empty to turn the site theme off.'
-                  )}{' '}
-                  {t(
-                    'The background image is fixed and covers the viewport. Pick a low-contrast image so text stays readable.'
-                  )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
+            label={t('Landscape background image')}
+            description={`${t(
+              'Upload an image file (stored on this site) or paste a URL. Leave empty to turn the site theme off.'
+            )} ${t(
+              'The background image is fixed and covers the viewport. Pick a low-contrast image so text stays readable.'
+            )} ${t('Shown on wide screens such as desktop and phones held sideways.')}`}
+            savedValue={props.backgroundImage}
+            uploading={uploadingVariant === 'landscape'}
+            onSelectFile={(file) =>
+              handleBackgroundFileSelect('landscape', file)
+            }
+            onRemove={() => handleRemoveBackground('landscape')}
+          />
+          <ThemeBackgroundField
+            control={form.control}
+            name='portraitImage'
+            label={t('Portrait background image')}
+            description={`${t(
+              'Upload an image file (stored on this site) or paste a URL.'
+            )} ${t(
+              'Shown on narrow or upright screens such as phones and tablets in portrait. Leave empty to reuse the landscape image.'
+            )}`}
+            savedValue={props.portraitImage}
+            uploading={uploadingVariant === 'portrait'}
+            onSelectFile={(file) =>
+              handleBackgroundFileSelect('portrait', file)
+            }
+            onRemove={() => handleRemoveBackground('portrait')}
           />
           <div className='space-y-2 lg:col-span-2'>
-            <div className='text-sm font-medium leading-none'>
+            <div className='text-sm leading-none font-medium'>
               {t('Background focus point')}
             </div>
             <div className='flex flex-wrap items-center gap-3'>
@@ -387,7 +381,7 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
                       type='button'
                       aria-label={t(POSITION_LABEL_KEYS[position])}
                       aria-pressed={selected}
-                      disabled={updateOption.isPending || !props.backgroundImage}
+                      disabled={updateOption.isPending || !hasBackground}
                       onClick={() => handleBackgroundPositionChange(position)}
                       className={`flex size-9 items-center justify-center rounded-md border transition-colors ${
                         selected
@@ -406,7 +400,7 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
               </div>
               <p className='text-muted-foreground max-w-xs text-xs'>
                 {t(
-                  'Which part of the image stays visible when the screen crops it. Pick the side that matters for a landscape image on a portrait screen.'
+                  'Which part of each image stays visible when the screen crops it. Both background images share this focus point.'
                 )}
               </p>
             </div>
@@ -425,7 +419,7 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
             <div className='flex items-center justify-between'>
               <label
                 htmlFor='site-theme-card-opacity'
-                className='text-sm font-medium leading-none'
+                className='text-sm leading-none font-medium'
               >
                 {t('Card opacity')}
               </label>
@@ -439,11 +433,7 @@ export function SiteThemeSection(props: SiteThemeSectionProps) {
               max={100}
               step={1}
               value={[cardOpacity]}
-              disabled={
-                updateOption.isPending ||
-                !props.backgroundImage ||
-                !glassCards
-              }
+              disabled={updateOption.isPending || !hasBackground || !glassCards}
               onValueChange={(value) => {
                 const next = Array.isArray(value) ? value[0] : value
                 previewCardOpacity(next)

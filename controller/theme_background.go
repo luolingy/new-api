@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -13,11 +14,30 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// resolveThemeBackgroundVariant maps the request `variant` parameter to the
+// image variant it addresses. An absent value keeps the original behaviour and
+// targets the landscape image.
+func resolveThemeBackgroundVariant(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", theme_setting.BackgroundVariantLandscape:
+		return theme_setting.BackgroundVariantLandscape, nil
+	case theme_setting.BackgroundVariantPortrait:
+		return theme_setting.BackgroundVariantPortrait, nil
+	}
+	return "", errors.New("背景图片类型无效")
+}
+
 // UploadThemeBackground stores an administrator-uploaded site theme background
-// image and points the theme at it. The file is written through the configured
-// upload backend (local disk by default).
+// image and points the theme at it. `variant` selects the landscape (default,
+// wide screens) or portrait (narrow or upright screens) image. The file is
+// written through the configured upload backend (local disk by default).
 func UploadThemeBackground(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.MaxThemeBackgroundUploadBytes+64<<10)
+	variant, err := resolveThemeBackgroundVariant(c.PostForm("variant"))
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
 		if strings.Contains(err.Error(), "too large") {
@@ -56,14 +76,15 @@ func UploadThemeBackground(c *gin.Context) {
 		return
 	}
 
-	previous := theme_setting.GetSiteTheme().BackgroundImage
+	optionKey := theme_setting.BackgroundImageOptionKey(variant)
+	previous := theme_setting.GetSiteTheme().BackgroundImageURL(variant)
 	objectKey := service.NewThemeObjectKey(ext)
 	imageURL, err := service.StoreUploadedImage(c.Request.Context(), "theme", objectKey, ext, contentType, data)
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
-	if err := model.UpdateOption("theme.background_image", imageURL); err != nil {
+	if err := model.UpdateOption(optionKey, imageURL); err != nil {
 		service.DeleteUploadedImageByURL(c.Request.Context(), imageURL)
 		common.ApiError(c, err)
 		return
@@ -71,21 +92,27 @@ func UploadThemeBackground(c *gin.Context) {
 	if previous != "" && previous != imageURL {
 		service.DeleteUploadedImageByURL(c.Request.Context(), previous)
 	}
-	recordManageAudit(c, "option.update", map[string]any{"key": "theme.background_image"})
-	common.ApiSuccess(c, gin.H{"background_image": imageURL})
+	recordManageAudit(c, "option.update", map[string]any{"key": optionKey})
+	common.ApiSuccess(c, gin.H{"variant": variant, "url": imageURL})
 }
 
-// DeleteThemeBackground clears the configured site theme background and removes
-// the file it pointed at when it was stored on this site.
+// DeleteThemeBackground clears the configured site theme background image for
+// one `variant` and removes the file when it was stored on this site.
 func DeleteThemeBackground(c *gin.Context) {
-	previous := theme_setting.GetSiteTheme().BackgroundImage
-	if err := model.UpdateOption("theme.background_image", ""); err != nil {
+	variant, err := resolveThemeBackgroundVariant(c.Query("variant"))
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	optionKey := theme_setting.BackgroundImageOptionKey(variant)
+	previous := theme_setting.GetSiteTheme().BackgroundImageURL(variant)
+	if err := model.UpdateOption(optionKey, ""); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	if previous != "" {
 		service.DeleteUploadedImageByURL(c.Request.Context(), previous)
 	}
-	recordManageAudit(c, "option.update", map[string]any{"key": "theme.background_image"})
+	recordManageAudit(c, "option.update", map[string]any{"key": optionKey})
 	common.ApiSuccess(c, nil)
 }

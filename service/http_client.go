@@ -65,7 +65,7 @@ func checkProtectedFetchRedirect(req *http.Request, via []*http.Request) error {
 
 func validateURLWithCurrentFetchSetting(urlStr string, applyDomainIPFilter bool) error {
 	fetchSetting := system_setting.GetFetchSetting()
-	return common.ValidateURLWithFetchSetting(urlStr, fetchSetting.EnableSSRFProtection, fetchSetting.AllowPrivateIp, fetchSetting.DomainFilterMode, fetchSetting.IpFilterMode, fetchSetting.DomainList, fetchSetting.IpList, fetchSetting.AllowedPorts, applyDomainIPFilter && fetchSetting.ApplyIPFilterForDomain)
+	return common.ValidateURLWithFetchSetting(urlStr, fetchSetting.EnableSSRFProtection, fetchSetting.AllowPrivateIp, fetchSetting.DomainFilterMode, fetchSetting.IpFilterMode, fetchSetting.DomainList, fetchSetting.IpList, fetchSetting.MinAllowedPorts(), applyDomainIPFilter && fetchSetting.ApplyIPFilterForDomain)
 }
 
 func ValidateSSRFProtectedFetchURL(urlStr string) error {
@@ -195,7 +195,7 @@ func ValidateForcedSSRFProtectedFetchURL(urlStr string) error {
 		fetchSetting.IpFilterMode,
 		fetchSetting.DomainList,
 		fetchSetting.IpList,
-		fetchSetting.AllowedPorts,
+		fetchSetting.MinAllowedPorts(),
 		fetchSetting.ApplyIPFilterForDomain,
 	)
 }

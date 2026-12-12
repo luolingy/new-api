@@ -63,6 +63,7 @@ const SITE_SECTIONS = [
     build: (settings: SiteSettings) => (
       <SiteThemeSection
         backgroundImage={settings['theme.background_image']}
+        portraitImage={settings['theme.background_image_portrait']}
         backgroundPosition={settings['theme.background_position']}
         glassCards={settings['theme.glass_cards']}
         cardOpacity={settings['theme.card_opacity']}

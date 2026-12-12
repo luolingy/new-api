@@ -41,6 +41,7 @@ import {
   Settings,
   SlidersHorizontal,
   Wand2,
+  Percent,
 } from 'lucide-react'
 import {
   type ComponentProps,
@@ -2623,6 +2624,220 @@ export function ChannelMutateDrawer({
     </div>
   )
 
+  const modelPriceRatioWildcard = '*'
+
+  const modelPriceRatiosFields = (
+    <div
+      role='group'
+      aria-label={t('Model price multipliers')}
+      className={channelConfigurationBlockClassName(
+        configuration.blocks.modelPriceRatios,
+        'flex flex-col gap-4'
+      )}
+    >
+      <CardHeading
+        title={t('Model price multipliers')}
+        status={configuration.blocks.modelPriceRatios}
+        icon={<Percent className='h-4 w-4' />}
+        iconTone='chart-4'
+      />
+      <fieldset
+        disabled={sensitiveLocked}
+        className='space-y-4 disabled:opacity-60'
+      >
+        <div className='text-muted-foreground text-xs'>
+          {t(
+            'Price the same model differently on this channel. A multiplier multiplies the global model price for requests served by this channel; for example, 0.8 bills at 80% of the global price. The model name may use "*" as a channel-wide fallback; a model with an exact entry keeps it.'
+          )}
+        </div>
+        <FormField
+          control={form.control}
+          name='model_price_ratios'
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>{t('Multipliers')}</FormLabel>
+              <FormControl>
+                <MultiSelect
+                  options={currentModelsArray.map((modelName) => ({
+                    value: modelName,
+                    label: modelName,
+                  }))}
+                  selected={Object.keys(field.value ?? {})}
+                  onChange={(selected) => {
+                    const next: Record<string, number> = { ...field.value }
+                    const selectedSet = new Set(selected)
+                    for (const modelName of Object.keys(next)) {
+                      if (!selectedSet.has(modelName)) {
+                        delete next[modelName]
+                      }
+                    }
+                    for (const modelName of selected) {
+                      if (!(modelName in next)) {
+                        next[modelName] = 1
+                      }
+                    }
+                    field.onChange(next)
+                  }}
+                  placeholder={t('Choose models to price individually')}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name='model_price_ratios'
+          render={({ field }) => (
+            <div>
+              {Object.keys(field.value ?? {})
+                .filter((modelName) => modelName !== modelPriceRatioWildcard)
+                .map((modelName) => (
+                  <div
+                    key={modelName}
+                    className='flex items-center justify-between gap-3 py-2'
+                  >
+                    <span className='break-all text-sm'>{modelName}</span>
+                    <div className='flex shrink-0 items-center gap-2'>
+                      <Input
+                        type='number'
+                        min={0.0001}
+                        max={1000}
+                        step='any'
+                        className='w-28 text-right'
+                        aria-label={`${t('Multiplier')} ${modelName}`}
+                        value={
+                          field.value?.[modelName] === undefined
+                            ? ''
+                            : String(field.value[modelName])
+                        }
+                        onChange={(event) => {
+                          const parsed = Number.parseFloat(event.target.value)
+                          const next = { ...field.value }
+                          if (
+                            event.target.value === '' ||
+                            !Number.isFinite(parsed)
+                          ) {
+                            delete next[modelName]
+                          } else {
+                            next[modelName] = parsed
+                          }
+                          field.onChange(next)
+                        }}
+                        onBlur={() => {
+                          const parsed = Number.parseFloat(
+                            String(field.value?.[modelName] ?? '')
+                          )
+                          const next = { ...field.value }
+                          if (!Number.isFinite(parsed) || parsed <= 0) {
+                            delete next[modelName]
+                          } else {
+                            next[modelName] = Math.min(parsed, 1000)
+                          }
+                          field.onChange(next)
+                        }}
+                      />
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        onClick={() => {
+                          const next = { ...field.value }
+                          delete next[modelName]
+                          field.onChange(next)
+                        }}
+                      >
+                        {t('Remove')}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              {(() => {
+                const wildcardRatio = field.value?.[modelPriceRatioWildcard]
+                if (wildcardRatio === undefined) return null
+                return (
+                  <div className='flex items-center justify-between gap-3 py-2'>
+                    <div className='space-y-0.5'>
+                      <span className='text-sm'>{modelPriceRatioWildcard}</span>
+                      <div className='text-muted-foreground text-xs'>
+                        {t(
+                          'Applies to models without an exact multiplier'
+                        )}
+                      </div>
+                    </div>
+                    <div className='flex shrink-0 items-center gap-2'>
+                      <Input
+                        type='number'
+                        min={0.0001}
+                        max={1000}
+                        step='any'
+                        className='w-28 text-right'
+                        aria-label={`${t('Multiplier')} ${modelPriceRatioWildcard}`}
+                        value={String(wildcardRatio)}
+                        onChange={(event) => {
+                          const parsed = Number.parseFloat(event.target.value)
+                          const next = { ...field.value }
+                          if (!Number.isFinite(parsed)) {
+                            delete next[modelPriceRatioWildcard]
+                          } else {
+                            next[modelPriceRatioWildcard] = parsed
+                          }
+                          field.onChange(next)
+                        }}
+                        onBlur={() => {
+                          const parsed = Number.parseFloat(
+                            String(field.value?.[modelPriceRatioWildcard] ?? '')
+                          )
+                          const next = { ...field.value }
+                          if (!Number.isFinite(parsed) || parsed <= 0) {
+                            delete next[modelPriceRatioWildcard]
+                          } else {
+                            next[modelPriceRatioWildcard] = Math.min(parsed, 1000)
+                          }
+                          field.onChange(next)
+                        }}
+                      />
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        onClick={() => {
+                          const next = { ...field.value }
+                          delete next[modelPriceRatioWildcard]
+                          field.onChange(next)
+                        }}
+                      >
+                        {t('Remove')}
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })()}
+              <div className='mt-2 flex flex-wrap gap-2'>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={() => {
+                    field.onChange({
+                      ...field.value,
+                      [modelPriceRatioWildcard]: 1,
+                    })
+                  }}
+                  disabled={Boolean(
+                    field.value?.[modelPriceRatioWildcard]
+                  )}
+                >
+                  {t('Add "*" fallback multiplier')}
+                </Button>
+              </div>
+            </div>
+          )}
+        />
+      </fieldset>
+    </div>
+  )
+
   const modelMappingFields = (
     <div
       role='group'
@@ -5141,6 +5356,7 @@ export function ChannelMutateDrawer({
               </fieldset>
             </div>
             {upstreamModelDetectionFields}
+            {modelPriceRatiosFields}
             {notesFields}
           </>
         }

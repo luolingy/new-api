@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -97,6 +98,70 @@ func TestAdvancedCustomChannelRequiresModelListRouteOnlyWhenUpdateChecksEnabled(
 				},
 			})
 
+			err := channel.ValidateSettings()
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}
+
+func TestChannelModelPriceRatiosValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		ratios  map[string]float64
+		wantErr string
+	}{
+		{
+			name: "empty map is valid",
+		},
+		{
+			name:   "exact model override is valid",
+			ratios: map[string]float64{"gpt-4.1": 0.8, "*": 1.2},
+		},
+		{
+			name:    "non-positive ratio rejected",
+			ratios:  map[string]float64{"gpt-4.1": 0},
+			wantErr: "greater than 0",
+		},
+		{
+			name:    "ratio above bound rejected",
+			ratios:  map[string]float64{"gpt-4.1": 1000.0001},
+			wantErr: "at most 1000",
+		},
+		{
+			name:    "NaN ratio rejected at save time",
+			ratios:  map[string]float64{"gpt-4.1": math.NaN()},
+			wantErr: "unsupported value",
+		},
+		{
+			name:    "empty model name rejected",
+			ratios:  map[string]float64{"  ": 1},
+			wantErr: "empty model name",
+		},
+		{
+			name:    "unpadded model name rejected",
+			ratios:  map[string]float64{" gpt-4.1": 1},
+			wantErr: "surrounding spaces",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			channel := &Channel{}
+			if tt.name == "NaN ratio rejected at save time" {
+				// NaN cannot round-trip through JSON storage: the encoder
+				// rejects it on save, so validation only ever sees finite
+				// numbers. Prove the stored string fails to round-trip.
+				channel.SetOtherSettings(dto.ChannelOtherSettings{ModelPriceRatios: tt.ratios})
+				var roundTripped dto.ChannelOtherSettings
+				require.Error(t, common.UnmarshalJsonStr(channel.OtherSettings, &roundTripped))
+				return
+			}
+			channel.SetOtherSettings(dto.ChannelOtherSettings{ModelPriceRatios: tt.ratios})
 			err := channel.ValidateSettings()
 			if tt.wantErr == "" {
 				require.NoError(t, err)

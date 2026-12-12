@@ -3,6 +3,7 @@ package billingexpr
 import (
 	"crypto/sha256"
 	"fmt"
+	"math"
 
 	"github.com/QuantumNous/new-api/common"
 )
@@ -63,12 +64,16 @@ type TraceResult struct {
 // auto-group retry and settlement. It is fully serializable and contains no
 // compiled program pointers.
 type BillingSnapshot struct {
-	EstimatedImageCount       *int           `json:"estimated_image_count,omitempty"`
-	BillingMode               string         `json:"billing_mode"`
-	ModelName                 string         `json:"model_name"`
-	ExprString                string         `json:"expr_string"`
-	ExprHash                  string         `json:"expr_hash"`
-	GroupRatio                float64        `json:"group_ratio"`
+	EstimatedImageCount *int    `json:"estimated_image_count,omitempty"`
+	BillingMode         string  `json:"billing_mode"`
+	ModelName           string  `json:"model_name"`
+	ExprString          string  `json:"expr_string"`
+	ExprHash            string  `json:"expr_hash"`
+	GroupRatio          float64 `json:"group_ratio"`
+	// ChannelPriceRatio is the price multiplier of the channel that served the
+	// request. Settlement applies it next to the group ratio so the same model
+	// can cost differently per channel. Older snapshots lack it and bill at 1.
+	ChannelPriceRatio         float64        `json:"channel_price_ratio,omitempty"`
 	EstimatedPromptTokens     int            `json:"estimated_prompt_tokens"`
 	EstimatedCompletionTokens int            `json:"estimated_completion_tokens"`
 	PreConsumeMultiplier      float64        `json:"pre_consume_multiplier,omitempty"` // Reservation only; zero in older snapshots means 1.
@@ -102,6 +107,15 @@ type TieredResult struct {
 	// clamping occurred. Not serialized: the marker is attached separately via
 	// the shared quota-saturation audit path.
 	Clamp *common.QuotaClamp `json:"-"`
+}
+
+// ChannelPriceFactor returns the channel price multiplier to apply on top of
+// the group ratio. A missing or invalid stored ratio bills at 1.
+func (s *BillingSnapshot) ChannelPriceFactor() float64 {
+	if s == nil || s.ChannelPriceRatio <= 0 || math.IsNaN(s.ChannelPriceRatio) || math.IsInf(s.ChannelPriceRatio, 0) {
+		return 1
+	}
+	return s.ChannelPriceRatio
 }
 
 // ExprHashString returns the SHA-256 hex digest of an expression string.

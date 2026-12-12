@@ -53,17 +53,19 @@ func TestGetStatusExposesSiteTheme(t *testing.T) {
 	common.OptionMap = map[string]string{}
 	t.Cleanup(func() { common.OptionMap = previousMap })
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
-		"theme.background_image":    "https://cdn.example.com/glass.png",
-		"theme.background_position": "left top",
-		"theme.glass_cards":         "true",
-		"theme.card_opacity":        "42",
+		"theme.background_image":          "https://cdn.example.com/glass.png",
+		"theme.background_image_portrait": "https://cdn.example.com/glass-portrait.png",
+		"theme.background_position":       "left top",
+		"theme.glass_cards":               "true",
+		"theme.card_opacity":              "42",
 	}))
 	t.Cleanup(func() {
 		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
-			"theme.background_image":    "",
-			"theme.background_position": "",
-			"theme.glass_cards":         "true",
-			"theme.card_opacity":        "0",
+			"theme.background_image":          "",
+			"theme.background_image_portrait": "",
+			"theme.background_position":       "",
+			"theme.glass_cards":               "true",
+			"theme.card_opacity":              "0",
 		}))
 	})
 
@@ -77,19 +79,42 @@ func TestGetStatusExposesSiteTheme(t *testing.T) {
 		Success bool `json:"success"`
 		Data    struct {
 			SiteTheme struct {
-				BackgroundImage    string `json:"background_image"`
-				BackgroundPosition string `json:"background_position"`
-				GlassCards         bool   `json:"glass_cards"`
-				CardOpacity        int    `json:"card_opacity"`
+				BackgroundImage         string `json:"background_image"`
+				BackgroundImagePortrait string `json:"background_image_portrait"`
+				BackgroundPosition      string `json:"background_position"`
+				GlassCards              bool   `json:"glass_cards"`
+				CardOpacity             int    `json:"card_opacity"`
 			} `json:"site_theme"`
 		} `json:"data"`
 	}
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
 	assert.True(t, payload.Success)
 	assert.Equal(t, "https://cdn.example.com/glass.png", payload.Data.SiteTheme.BackgroundImage)
+	assert.Equal(t, "https://cdn.example.com/glass-portrait.png", payload.Data.SiteTheme.BackgroundImagePortrait)
 	assert.Equal(t, "left top", payload.Data.SiteTheme.BackgroundPosition)
 	assert.True(t, payload.Data.SiteTheme.GlassCards)
 	assert.Equal(t, 42, payload.Data.SiteTheme.CardOpacity)
+}
+
+func TestThemeBackgroundVariantsTargetTheirOwnOptions(t *testing.T) {
+	assert.Equal(t, "theme.background_image", theme_setting.BackgroundImageOptionKey(theme_setting.BackgroundVariantLandscape))
+	assert.Equal(t, "theme.background_image_portrait", theme_setting.BackgroundImageOptionKey(theme_setting.BackgroundVariantPortrait))
+
+	theme := theme_setting.SiteTheme{
+		BackgroundImage:         "https://cdn.example.com/wide.png",
+		BackgroundImagePortrait: "https://cdn.example.com/tall.png",
+	}
+	assert.Equal(t, "https://cdn.example.com/wide.png", theme.BackgroundImageURL(theme_setting.BackgroundVariantLandscape))
+	assert.Equal(t, "https://cdn.example.com/tall.png", theme.BackgroundImageURL(theme_setting.BackgroundVariantPortrait))
+
+	variant, err := resolveThemeBackgroundVariant("")
+	require.NoError(t, err)
+	assert.Equal(t, theme_setting.BackgroundVariantLandscape, variant)
+	variant, err = resolveThemeBackgroundVariant(" PORTRAIT ")
+	require.NoError(t, err)
+	assert.Equal(t, theme_setting.BackgroundVariantPortrait, variant)
+	_, err = resolveThemeBackgroundVariant("square")
+	assert.Error(t, err)
 }
 
 func TestValidateThemeCardOpacity(t *testing.T) {

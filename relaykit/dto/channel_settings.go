@@ -3,6 +3,7 @@ package dto
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"slices"
 	"strings"
@@ -154,6 +155,59 @@ type ChannelOtherSettings struct {
 	// off, keyed by route (see pluginkit.RelayRouteKey). Only entries that
 	// differ from the route's default are kept.
 	PluginRoutes map[string]bool `json:"plugin_routes,omitempty"`
+	// ModelPriceRatios prices the same model differently on this channel,
+	// keyed by model name with ChannelModelPriceRatioWildcard as the
+	// channel-wide fallback. The value multiplies the global model price, so
+	// 0.8 bills this channel's requests at 80% of it.
+	ModelPriceRatios map[string]float64 `json:"model_price_ratios,omitempty"`
+}
+
+const (
+	// ChannelModelPriceRatioWildcard applies to every model of a channel that
+	// has no exact override.
+	ChannelModelPriceRatioWildcard = "*"
+	// MaxChannelModelPriceRatio bounds an override so a mistyped value cannot
+	// bill a request at an extreme multiple of the global price.
+	MaxChannelModelPriceRatio = 1000.0
+	// maxChannelModelPriceRatios bounds the override map one channel may store.
+	maxChannelModelPriceRatios = 500
+)
+
+// ModelPriceRatio returns the channel's price multiplier for a model: the exact
+// override first, then the channel-wide wildcard entry.
+func (s *ChannelOtherSettings) ModelPriceRatio(modelName string) (float64, bool) {
+	if s == nil || len(s.ModelPriceRatios) == 0 {
+		return 0, false
+	}
+	if ratio, ok := s.ModelPriceRatios[modelName]; ok {
+		return ratio, true
+	}
+	ratio, ok := s.ModelPriceRatios[ChannelModelPriceRatioWildcard]
+	return ratio, ok
+}
+
+// ValidateModelPriceRatios checks the per-channel model price overrides at
+// save time: a usable multiplier range, no blank or unpadded model names, and
+// a bounded map size.
+func (s *ChannelOtherSettings) ValidateModelPriceRatios() error {
+	if s == nil || len(s.ModelPriceRatios) == 0 {
+		return nil
+	}
+	if len(s.ModelPriceRatios) > maxChannelModelPriceRatios {
+		return fmt.Errorf("model_price_ratios accepts at most %d models", maxChannelModelPriceRatios)
+	}
+	for modelName, ratio := range s.ModelPriceRatios {
+		if strings.TrimSpace(modelName) == "" {
+			return fmt.Errorf("model_price_ratios contains an empty model name")
+		}
+		if modelName != strings.TrimSpace(modelName) {
+			return fmt.Errorf("model_price_ratios model name %q must not have surrounding spaces", modelName)
+		}
+		if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 || ratio > MaxChannelModelPriceRatio {
+			return fmt.Errorf("model_price_ratios for %s must be greater than 0 and at most %g", modelName, MaxChannelModelPriceRatio)
+		}
+	}
+	return nil
 }
 
 func (s *ChannelOtherSettings) IsOpenRouterEnterprise() bool {

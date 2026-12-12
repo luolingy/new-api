@@ -29,13 +29,28 @@ import {
   SITE_THEME_BACKGROUND_VARIABLE,
   SITE_THEME_CARD_OPACITY_VARIABLE,
   SITE_THEME_GLASS_ATTRIBUTE,
+  SITE_THEME_PORTRAIT_VARIABLE,
   SITE_THEME_POSITION_VARIABLE,
+  type SiteTheme,
 } from '@/lib/site-theme'
+
+const baseTheme: SiteTheme = {
+  backgroundImage: '',
+  portraitImage: '',
+  backgroundPosition: 'center',
+  glassCards: true,
+  cardOpacity: 68,
+}
+
+function bodyVariable(name: string): string {
+  return document.body.style.getPropertyValue(name)
+}
 
 afterEach(() => {
   document.body.removeAttribute(SITE_THEME_BACKGROUND_ATTRIBUTE)
   document.body.removeAttribute(SITE_THEME_GLASS_ATTRIBUTE)
   document.body.style.removeProperty(SITE_THEME_BACKGROUND_VARIABLE)
+  document.body.style.removeProperty(SITE_THEME_PORTRAIT_VARIABLE)
   document.body.style.removeProperty(SITE_THEME_POSITION_VARIABLE)
   document.body.style.removeProperty(SITE_THEME_CARD_OPACITY_VARIABLE)
 })
@@ -63,22 +78,44 @@ describe('sanitizeBackgroundImage', () => {
 })
 
 describe('readSiteTheme', () => {
-  test('reads the site_theme payload from /api/status', () => {
+  test('reads both background images from the site_theme payload', () => {
     expect(
       readSiteTheme({
         site_theme: {
           background_image: 'https://cdn.example.com/bg.png',
+          background_image_portrait: 'https://cdn.example.com/bg-tall.png',
           background_position: 'right top',
           glass_cards: false,
         },
       })
     ).toEqual({
       backgroundImage: 'https://cdn.example.com/bg.png',
+      portraitImage: 'https://cdn.example.com/bg-tall.png',
       backgroundPosition: 'right top',
 
       glassCards: false,
       cardOpacity: 68,
     })
+  })
+
+  test('leaves the portrait image empty when a legacy payload omits it', () => {
+    expect(
+      readSiteTheme({
+        site_theme: { background_image: 'https://cdn.example.com/bg.png' },
+      }).portraitImage
+    ).toBe('')
+  })
+
+  test('drops an unsafe portrait image but keeps the landscape one', () => {
+    const theme = readSiteTheme({
+      site_theme: {
+        background_image: 'https://cdn.example.com/bg.png',
+        background_image_portrait: 'javascript:alert(1)',
+      },
+    })
+
+    expect(theme.backgroundImage).toBe('https://cdn.example.com/bg.png')
+    expect(theme.portraitImage).toBe('')
   })
 
   test('falls back to the default theme when the payload is missing', () => {
@@ -97,51 +134,59 @@ describe('readSiteTheme', () => {
 })
 
 describe('applySiteTheme', () => {
-  test('marks the body and exposes the background image variable', () => {
+  test('marks the body and exposes both image variables', () => {
     applySiteTheme({
-      backgroundImage: 'https://cdn.example.com/bg.png',
-      backgroundPosition: 'center',
-
-      glassCards: true,
-      cardOpacity: 68,
+      ...baseTheme,
+      backgroundImage: 'https://cdn.example.com/wide.png',
+      portraitImage: 'https://cdn.example.com/tall.png',
     })
 
     expect(document.body.getAttribute(SITE_THEME_BACKGROUND_ATTRIBUTE)).toBe(
       'true'
     )
     expect(document.body.getAttribute(SITE_THEME_GLASS_ATTRIBUTE)).toBe('true')
-    expect(
-      document.body.style.getPropertyValue(SITE_THEME_BACKGROUND_VARIABLE)
-    ).toContain('https://cdn.example.com/bg.png')
-    expect(
-      document.body.style.getPropertyValue(SITE_THEME_POSITION_VARIABLE)
-    ).toBe('center')
-    expect(
-      document.body.style.getPropertyValue(SITE_THEME_CARD_OPACITY_VARIABLE)
-    ).toBe('68')
+    expect(bodyVariable(SITE_THEME_BACKGROUND_VARIABLE)).toContain(
+      'https://cdn.example.com/wide.png'
+    )
+    expect(bodyVariable(SITE_THEME_PORTRAIT_VARIABLE)).toContain(
+      'https://cdn.example.com/tall.png'
+    )
+    expect(bodyVariable(SITE_THEME_POSITION_VARIABLE)).toBe('center')
+    expect(bodyVariable(SITE_THEME_CARD_OPACITY_VARIABLE)).toBe('68')
+  })
+
+  test('reuses the only available image for both variables', () => {
+    applySiteTheme({
+      ...baseTheme,
+      portraitImage: '/assets/tall.webp',
+    })
+
+    expect(document.body.getAttribute(SITE_THEME_BACKGROUND_ATTRIBUTE)).toBe(
+      'true'
+    )
+    expect(bodyVariable(SITE_THEME_BACKGROUND_VARIABLE)).toContain(
+      '/assets/tall.webp'
+    )
+    expect(bodyVariable(SITE_THEME_PORTRAIT_VARIABLE)).toContain(
+      '/assets/tall.webp'
+    )
   })
 
   test('applies a custom focus position', () => {
     applySiteTheme({
+      ...baseTheme,
       backgroundImage: '/assets/bg.webp',
       backgroundPosition: 'left bottom',
-
-      glassCards: true,
-      cardOpacity: 68,
     })
 
-    expect(
-      document.body.style.getPropertyValue(SITE_THEME_POSITION_VARIABLE)
-    ).toBe('left bottom')
+    expect(bodyVariable(SITE_THEME_POSITION_VARIABLE)).toBe('left bottom')
   })
 
   test('keeps the background image but drops glass surfaces when disabled', () => {
     applySiteTheme({
+      ...baseTheme,
       backgroundImage: '/assets/bg.webp',
-      backgroundPosition: 'center',
-
       glassCards: false,
-      cardOpacity: 68,
     })
 
     expect(document.body.getAttribute(SITE_THEME_BACKGROUND_ATTRIBUTE)).toBe(
@@ -150,33 +195,23 @@ describe('applySiteTheme', () => {
     expect(document.body.getAttribute(SITE_THEME_GLASS_ATTRIBUTE)).toBeNull()
   })
 
-  test('clears every attribute when the background image is empty', () => {
+  test('clears every attribute when both background images are empty', () => {
     applySiteTheme({
-      backgroundImage: 'https://cdn.example.com/bg.png',
+      ...baseTheme,
+      backgroundImage: 'https://cdn.example.com/wide.png',
+      portraitImage: 'https://cdn.example.com/tall.png',
       backgroundPosition: 'right top',
-
-      glassCards: true,
-      cardOpacity: 68,
     })
 
-    applySiteTheme({
-      backgroundImage: '',
-      backgroundPosition: 'center',
-
-      glassCards: true,
-      cardOpacity: 68,
-    })
+    applySiteTheme({ ...baseTheme })
 
     expect(
       document.body.getAttribute(SITE_THEME_BACKGROUND_ATTRIBUTE)
     ).toBeNull()
     expect(document.body.getAttribute(SITE_THEME_GLASS_ATTRIBUTE)).toBeNull()
-    expect(
-      document.body.style.getPropertyValue(SITE_THEME_BACKGROUND_VARIABLE)
-    ).toBe('')
-    expect(
-      document.body.style.getPropertyValue(SITE_THEME_CARD_OPACITY_VARIABLE)
-    ).toBe('')
+    expect(bodyVariable(SITE_THEME_BACKGROUND_VARIABLE)).toBe('')
+    expect(bodyVariable(SITE_THEME_PORTRAIT_VARIABLE)).toBe('')
+    expect(bodyVariable(SITE_THEME_CARD_OPACITY_VARIABLE)).toBe('')
   })
 })
 

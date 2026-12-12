@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
+import type { SiteThemeImageVariant } from '@/lib/site-theme'
 
 import type {
   ConfirmPaymentComplianceResponse,
@@ -52,16 +53,22 @@ export async function testS3Connection() {
 }
 
 export async function uploadThemeBackground(
-  file: File
-): Promise<UpdateOptionResponse & { data?: { background_image?: string } }> {
+  file: File,
+  variant: SiteThemeImageVariant
+): Promise<
+  UpdateOptionResponse & { data?: { variant?: string; url?: string } }
+> {
   const formData = new FormData()
   formData.append('file', file, file.name || 'background')
+  formData.append('variant', variant)
   const res = await api.post('/api/option/theme/background', formData)
   return res.data
 }
 
-export async function removeThemeBackground() {
-  const res = await api.delete('/api/option/theme/background')
+export async function removeThemeBackground(variant: SiteThemeImageVariant) {
+  const res = await api.delete('/api/option/theme/background', {
+    params: { variant },
+  })
   return res.data
 }
 

@@ -24,6 +24,30 @@ var defaultFetchSetting = FetchSetting{
 	ApplyIPFilterForDomain: true,
 }
 
+// MinAllowedPorts 返回 AllowedPorts 与不可禁用端口的并集。
+// 当 SSRF 防护开启时，80/443 始终被放行（即使管理员清空 AllowedPorts），
+// 防止端口白名单被清空后 SSRF 防护形同虚设。
+func (f *FetchSetting) MinAllowedPorts() []string {
+	if !f.EnableSSRFProtection {
+		return f.AllowedPorts
+	}
+	required := []string{"80", "443"}
+	seen := make(map[string]bool, len(f.AllowedPorts)+len(required))
+	for _, p := range f.AllowedPorts {
+		seen[p] = true
+	}
+	merged := make([]string, 0, len(f.AllowedPorts)+len(required))
+	for _, p := range f.AllowedPorts {
+		merged = append(merged, p)
+	}
+	for _, p := range required {
+		if !seen[p] {
+			merged = append(merged, p)
+		}
+	}
+	return merged
+}
+
 func init() {
 	// 注册到全局配置管理器
 	config.GlobalConfig.Register("fetch_setting", &defaultFetchSetting)

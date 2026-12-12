@@ -39,6 +39,7 @@ const defaultSiteSettings: SiteSettings = {
   HeaderNavModules: '',
   SidebarModulesAdmin: '',
   'theme.background_image': '',
+  'theme.background_image_portrait': '',
   'theme.background_position': 'center',
   'theme.glass_cards': true,
   'theme.card_opacity': 68,

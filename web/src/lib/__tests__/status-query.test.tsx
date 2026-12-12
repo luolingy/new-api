@@ -94,6 +94,7 @@ afterEach(() => {
   document.body.removeAttribute(SITE_THEME_BACKGROUND_ATTRIBUTE)
   document.body.removeAttribute(SITE_THEME_GLASS_ATTRIBUTE)
   document.body.style.removeProperty('--site-theme-background-image')
+  document.body.style.removeProperty('--site-theme-background-image-portrait')
 })
 
 describe('shared status query deduplication', () => {
@@ -197,6 +198,7 @@ describe('site theme status side effect', () => {
           system_name: 'themed',
           site_theme: {
             background_image: 'https://cdn.example.com/bg.png',
+            background_image_portrait: 'https://cdn.example.com/bg-tall.png',
             glass_cards: true,
           },
         },
@@ -212,6 +214,11 @@ describe('site theme status side effect', () => {
     expect(
       document.body.style.getPropertyValue('--site-theme-background-image')
     ).toContain('https://cdn.example.com/bg.png')
+    expect(
+      document.body.style.getPropertyValue(
+        '--site-theme-background-image-portrait'
+      )
+    ).toContain('https://cdn.example.com/bg-tall.png')
 
     apiClient.get = async () => ({
       data: {
@@ -230,6 +237,11 @@ describe('site theme status side effect', () => {
     expect(document.body.getAttribute(SITE_THEME_GLASS_ATTRIBUTE)).toBeNull()
     expect(
       document.body.style.getPropertyValue('--site-theme-background-image')
+    ).toBe('')
+    expect(
+      document.body.style.getPropertyValue(
+        '--site-theme-background-image-portrait'
+      )
     ).toBe('')
   })
 })

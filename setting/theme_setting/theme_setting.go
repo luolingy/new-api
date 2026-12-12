@@ -18,9 +18,13 @@ const maxBackgroundImageURLLength = 2048
 // while a configured URL enables the glass card treatment on top of it.
 type SiteTheme struct {
 	BackgroundImage string `json:"background_image"`
+	// BackgroundImagePortrait replaces BackgroundImage on narrow or upright
+	// viewports (phones, tablets in portrait, narrow windows). An empty value
+	// falls back to the landscape image.
+	BackgroundImagePortrait string `json:"background_image_portrait"`
 	// BackgroundPosition is a CSS background-position keyword pair (e.g.
-	// "center", "center top", "left center"). It lets a landscape image keep a
-	// chosen region visible when a narrow viewport crops it.
+	// "center", "center top", "left center"). It lets an image keep a chosen
+	// region visible when the viewport crops it.
 	BackgroundPosition string `json:"background_position"`
 	GlassCards         bool   `json:"glass_cards"`
 	// CardOpacity is the opacity (0-100) of the glass panels (cards, popovers,
@@ -32,10 +36,35 @@ type SiteTheme struct {
 const DefaultCardOpacity = 68
 
 var defaultSiteTheme = SiteTheme{
-	BackgroundImage:    "",
-	BackgroundPosition: DefaultBackgroundPosition,
-	GlassCards:         true,
-	CardOpacity:        DefaultCardOpacity,
+	BackgroundImage:         "",
+	BackgroundImagePortrait: "",
+	BackgroundPosition:      DefaultBackgroundPosition,
+	GlassCards:              true,
+	CardOpacity:             DefaultCardOpacity,
+}
+
+// Background image variants. The landscape image is the default for wide
+// viewports; the portrait image replaces it on narrow or upright screens.
+const (
+	BackgroundVariantLandscape = "landscape"
+	BackgroundVariantPortrait  = "portrait"
+)
+
+// BackgroundImageOptionKey returns the option key that stores a variant's image.
+// Anything that is not the portrait variant maps to the landscape image.
+func BackgroundImageOptionKey(variant string) string {
+	if variant == BackgroundVariantPortrait {
+		return "theme.background_image_portrait"
+	}
+	return "theme.background_image"
+}
+
+// BackgroundImageURL returns the stored image URL of a variant, or "" when unset.
+func (s SiteTheme) BackgroundImageURL(variant string) string {
+	if variant == BackgroundVariantPortrait {
+		return s.BackgroundImagePortrait
+	}
+	return s.BackgroundImage
 }
 
 // DefaultBackgroundPosition centers the image on both axes.

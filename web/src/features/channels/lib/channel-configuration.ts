@@ -112,6 +112,7 @@ const CONFIGURATION_BLOCKS = {
     ],
   },
   internalNotes: { section: 'other', fields: ['tag', 'remark'] },
+  modelPriceRatios: { section: 'other', fields: ['model_price_ratios'] },
 } as const satisfies Record<
   string,
   {
@@ -217,6 +218,11 @@ export function getChannelConfigurationState(
         values.upstream_model_update_ignored_models?.trim()
       ),
     internalNotes: Boolean(values.tag?.trim() || values.remark?.trim()),
+    modelPriceRatios: Boolean(
+      Object.values(values.model_price_ratios ?? {}).some(
+        (ratio) => ratio !== 1
+      )
+    ),
   }
   const blocks = {} as Record<
     ChannelConfigurationBlock,

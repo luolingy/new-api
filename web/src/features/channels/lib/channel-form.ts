@@ -278,6 +278,12 @@ export const channelFormSchema = z
     chat_completions_to_responses_enabled: z.boolean().optional(),
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
+    // Per-channel model price multipliers (stored in settings JSON): model ->
+    // multiplier of the global price, 0 < value <= 1000; "*" applies to every
+    // model without an exact override.
+    model_price_ratios: z
+      .record(z.string().min(1), z.number().gt(0).max(1000))
+      .optional(),
     // Type-specific settings (stored in settings JSON)
     is_enterprise_account: z.boolean().optional(), // OpenRouter specific
     vertex_key_type: z.enum(['json', 'api_key']).optional(), // Vertex AI specific
@@ -486,6 +492,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   responses_websocket_enabled: false,
   system_prompt: '',
   system_prompt_override: false,
+  model_price_ratios: Object.create(null),
   // Type-specific settings
   is_enterprise_account: false,
   vertex_key_type: 'json',
@@ -601,6 +608,7 @@ export function transformChannelToFormDefaults(
   let advancedCustom = ''
   let pluginConfig: Record<string, unknown> = {}
   let pluginRoutes: Record<string, boolean> = {}
+  let modelPriceRatios: Record<string, number> = Object.create(null)
 
   if (channel.settings) {
     try {
@@ -643,6 +651,20 @@ export function transformChannelToFormDefaults(
             (entry): entry is [string, boolean] => typeof entry[1] === 'boolean'
           )
         )
+      }
+      if (isJsonObjectValue(parsed.model_price_ratios)) {
+        for (const [modelName, ratio] of Object.entries(
+          parsed.model_price_ratios
+        )) {
+          if (
+            typeof ratio === 'number' &&
+            Number.isFinite(ratio) &&
+            ratio > 0 &&
+            ratio <= 1000
+          ) {
+            modelPriceRatios[modelName] = ratio
+          }
+        }
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -703,6 +725,7 @@ export function transformChannelToFormDefaults(
     advanced_custom: advancedCustom,
     plugin_config: pluginConfig,
     plugin_routes: pluginRoutes,
+    model_price_ratios: modelPriceRatios,
     plugin_config_draft: null,
   }
 }
@@ -930,6 +953,28 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     settingsObj.plugin_routes = formData.plugin_routes
   } else {
     delete settingsObj.plugin_routes
+  }
+
+  // Per-channel model price multipliers; entries at 1.0 are omitted so
+  // unchanged channels keep equivalent JSON.
+  const modelPriceRatios: Record<string, number> = {}
+  for (const [modelName, ratio] of Object.entries(formData.model_price_ratios ?? {})) {
+    const trimmedName = modelName.trim()
+    if (
+      trimmedName &&
+      typeof ratio === 'number' &&
+      Number.isFinite(ratio) &&
+      ratio > 0 &&
+      ratio <= 1000 &&
+      ratio !== 1
+    ) {
+      modelPriceRatios[trimmedName] = ratio
+    }
+  }
+  if (Object.keys(modelPriceRatios).length > 0) {
+    settingsObj.model_price_ratios = modelPriceRatios
+  } else {
+    delete settingsObj.model_price_ratios
   }
 
   return JSON.stringify(settingsObj)

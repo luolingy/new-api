@@ -19,17 +19,26 @@ For commercial licensing, please contact support@quantumnous.com
 /**
  * Site theme plugin.
  *
- * The administrator configures a background image URL in Site Settings; the
- * backend publishes it through `/api/status` as `site_theme`. This module turns
- * that payload into the `<body>` attributes consumed by `styles/site-theme.css`.
+ * The administrator configures background images in Site Settings; the backend
+ * publishes them through `/api/status` as `site_theme`. This module turns that
+ * payload into the `<body>` attributes consumed by `styles/site-theme.css`.
  *
- * The background image is the activation switch: an empty URL removes every
- * theme attribute and leaves the default dashboard untouched.
+ * Two images are supported: the landscape one for wide viewports and the
+ * portrait one for narrow or upright screens. Each falls back to the other, and
+ * an empty pair removes every theme attribute, leaving the default dashboard
+ * untouched.
  */
 
 export type SiteTheme = {
-  /** Absolute http(s) URL or root-relative path. Empty disables the theme. */
+  /**
+   * Wide-viewport background. Absolute http(s) URL or root-relative path.
+   * Empty falls back to `portraitImage`.
+   */
   backgroundImage: string
+  /**
+   * Narrow/upright-viewport background. Empty falls back to `backgroundImage`.
+   */
+  portraitImage: string
   /**
    * CSS background-position keyword pair controlling which region of the image
    * stays visible when the viewport crops it (e.g. a landscape image on a
@@ -41,6 +50,9 @@ export type SiteTheme = {
   /** Opacity (0-100) of the glass panels; lower shows more of the image. */
   cardOpacity: number
 }
+
+/** Which background image an upload or removal addresses. */
+export type SiteThemeImageVariant = 'landscape' | 'portrait'
 
 /** Allowed focus presets mapped to CSS background-position values. */
 export const SITE_THEME_BACKGROUND_POSITIONS = [
@@ -65,6 +77,7 @@ export const DEFAULT_CARD_OPACITY = 68
 
 export const DEFAULT_SITE_THEME: SiteTheme = {
   backgroundImage: '',
+  portraitImage: '',
   backgroundPosition: DEFAULT_BACKGROUND_POSITION,
   glassCards: true,
   cardOpacity: DEFAULT_CARD_OPACITY,
@@ -73,6 +86,8 @@ export const DEFAULT_SITE_THEME: SiteTheme = {
 export const SITE_THEME_BACKGROUND_ATTRIBUTE = 'data-site-theme-background'
 export const SITE_THEME_GLASS_ATTRIBUTE = 'data-site-theme-glass'
 export const SITE_THEME_BACKGROUND_VARIABLE = '--site-theme-background-image'
+export const SITE_THEME_PORTRAIT_VARIABLE =
+  '--site-theme-background-image-portrait'
 export const SITE_THEME_POSITION_VARIABLE = '--site-theme-background-position'
 export const SITE_THEME_CARD_OPACITY_VARIABLE = '--site-theme-card-opacity'
 
@@ -131,7 +146,10 @@ export function readSiteTheme(
   const payload = raw as Record<string, unknown>
   return {
     backgroundImage: sanitizeBackgroundImage(payload.background_image),
-    backgroundPosition: normalizeBackgroundPosition(payload.background_position),
+    portraitImage: sanitizeBackgroundImage(payload.background_image_portrait),
+    backgroundPosition: normalizeBackgroundPosition(
+      payload.background_position
+    ),
     glassCards: toGlassCards(payload.glass_cards),
     cardOpacity: normalizeCardOpacity(payload.card_opacity),
   }
@@ -139,7 +157,7 @@ export function readSiteTheme(
 
 /**
  * Mirror the theme onto `<body>`. Idempotent: it only adds/removes the
- * attributes and the background variable, so repeated status refreshes are
+ * attributes and the background variables, so repeated status refreshes are
  * cheap.
  */
 export function applySiteTheme(theme: SiteTheme, doc?: Document): void {
@@ -148,11 +166,21 @@ export function applySiteTheme(theme: SiteTheme, doc?: Document): void {
   const body = target.body
   if (!body) return
 
-  if (theme.backgroundImage) {
+  // Each image covers the other's gap: a site that only uploads a portrait
+  // image still shows it on wide screens, and vice versa. The stylesheet then
+  // picks the portrait variable on narrow/upright viewports.
+  const wideImage = theme.backgroundImage || theme.portraitImage
+  const narrowImage = theme.portraitImage || theme.backgroundImage
+
+  if (wideImage) {
     body.setAttribute(SITE_THEME_BACKGROUND_ATTRIBUTE, 'true')
     body.style.setProperty(
       SITE_THEME_BACKGROUND_VARIABLE,
-      `url("${theme.backgroundImage}")`
+      `url("${wideImage}")`
+    )
+    body.style.setProperty(
+      SITE_THEME_PORTRAIT_VARIABLE,
+      `url("${narrowImage}")`
     )
     body.style.setProperty(
       SITE_THEME_POSITION_VARIABLE,
@@ -165,11 +193,12 @@ export function applySiteTheme(theme: SiteTheme, doc?: Document): void {
   } else {
     body.removeAttribute(SITE_THEME_BACKGROUND_ATTRIBUTE)
     body.style.removeProperty(SITE_THEME_BACKGROUND_VARIABLE)
+    body.style.removeProperty(SITE_THEME_PORTRAIT_VARIABLE)
     body.style.removeProperty(SITE_THEME_POSITION_VARIABLE)
     body.style.removeProperty(SITE_THEME_CARD_OPACITY_VARIABLE)
   }
 
-  if (theme.backgroundImage && theme.glassCards) {
+  if (wideImage && theme.glassCards) {
     body.setAttribute(SITE_THEME_GLASS_ATTRIBUTE, 'true')
   } else {
     body.removeAttribute(SITE_THEME_GLASS_ATTRIBUTE)

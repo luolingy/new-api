@@ -397,6 +397,11 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 	if !hasRatioSetting || modelRatio <= 0 {
 		return false
 	}
+	// 同一模型在不同渠道价格不同：结算沿用提交时渠道的价格倍率，
+	// 否则预扣按渠道价、结算按全局价，差额结算会算错。
+	if channelRatio, ok := model.ChannelModelPriceRatio(task.ChannelId, modelName); ok {
+		modelRatio *= channelRatio
+	}
 
 	// 获取用户和组的倍率信息
 	group := task.Group

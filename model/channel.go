@@ -1186,6 +1186,9 @@ func (channel *Channel) ValidateSettings() error {
 	if err := channelOtherSettings.ValidateToolLossPolicy(); err != nil {
 		return err
 	}
+	if err := channelOtherSettings.ValidateModelPriceRatios(); err != nil {
+		return err
+	}
 	if preset := common.GetAdvancedCustomPreset(channel.Type); preset != nil {
 		channelOtherSettings.AdvancedCustom = preset
 	}
@@ -1255,6 +1258,22 @@ func (channel *Channel) SetOtherSettings(setting dto.ChannelOtherSettings) {
 		return
 	}
 	channel.OtherSettings = string(settingBytes)
+}
+
+// ChannelModelPriceRatio returns the price multiplier the channel applies to
+// the model, and false when the channel keeps the global price. Callers on the
+// relay path read the ratio from the channel metadata instead of looking the
+// channel up again; settlement after the request has ended uses this lookup.
+func ChannelModelPriceRatio(channelID int, modelName string) (float64, bool) {
+	if channelID <= 0 || modelName == "" {
+		return 0, false
+	}
+	channel, err := CacheGetChannel(channelID)
+	if err != nil || channel == nil {
+		return 0, false
+	}
+	settings := channel.GetOtherSettings()
+	return settings.ModelPriceRatio(modelName)
 }
 
 func (channel *Channel) GetParamOverride() map[string]any {
