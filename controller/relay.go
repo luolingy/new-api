@@ -24,6 +24,7 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relay/requestplugin"
+	relaykitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -278,7 +279,7 @@ func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *t
 	status.MarkFailed(string(apiError.GetErrorCode()), string(apiError.GetErrorType()), apiError.StatusCode)
 	upstreamURLs := common.UpstreamAddresses(c)
 	if format == types.RelayFormatClaude {
-		_ = helper.ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: service.ClaudeErrorToClient(c, apiError, upstreamURLs...)})
+		_ = helper.ClaudeData(c, relaykitdto.ClaudeResponse{Type: "error", Error: service.ClaudeErrorToClient(c, apiError, upstreamURLs...)})
 		return
 	}
 	_ = helper.ObjectData(c, gin.H{"error": service.OpenAIErrorToClient(c, apiError, upstreamURLs...)})
