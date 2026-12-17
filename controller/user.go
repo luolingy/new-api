@@ -50,8 +50,6 @@ func GetPasswordEncryptionKey(c *gin.Context) {
 	})
 }
 
-// requirePasswordLogin reads the flag under the option lock so a settings
-// change cannot race a login, reset request or password redemption.
 func requirePasswordLogin(c *gin.Context) bool {
 	common.OptionMapRWMutex.RLock()
 	enabled := common.PasswordLoginEnabled
@@ -233,9 +231,9 @@ func writeLoginResponse(c *gin.Context, user *model.User, bundle *service.AuthBu
 	})
 }
 
-// passwordRegistrationPolicy reads registration and email requirements
-// together so a settings change cannot let one request skip verification and
-// still bind an email.
+// Read the registration and email requirements together so a settings change
+// cannot make a single request skip verification and still bind an email.
+
 func passwordRegistrationPolicy() (requireEmail bool, err error) {
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
@@ -255,8 +253,8 @@ func Register(c *gin.Context) {
 		return
 	}
 	var user model.User
-	err = common.DecodeJson(c.Request.Body, &user)
-	if err != nil {
+	if err := common.DecodeJson(c.Request.Body, &user); err != nil {
+
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
@@ -296,8 +294,8 @@ func Register(c *gin.Context) {
 		common.ApiErrorT(c, "Username already exists or has been deleted")
 		return
 	}
-	// Consume the single-use code only after all rejections that let the
-	// caller correct a taken username, and before the insert.
+	// Allow correcting a taken username, then claim the code atomically before insertion.
+
 	if requireEmail && !common.ConsumeCodeWithKey(verifiedEmail, user.VerificationCode, common.EmailVerificationPurpose) {
 		common.ApiErrorT(c, "Verification code is incorrect or has expired")
 		return

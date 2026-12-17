@@ -8106,6 +8106,21 @@
     "Which part of the image stays visible when the screen crops it. Pick the side that matters for a landscape image on a portrait screen.": "当屏幕裁剪图片时，显示图片的哪个部位。横图在竖屏上时，请选择重要的那一侧。",
     "You can add at most {{count}} reference images": "最多可添加 {{count}} 张参考图",
     "You can attach at most {{count}} reference images": "最多只能添加 {{count}} 张参考图",
-    "Your account is awaiting administrator approval": "你的账号正在等待管理员审核"
+    "Your account is awaiting administrator approval": "你的账号正在等待管理员审核",
+    "AstrLink": "AstrLink",
+    "Don't charge failures without output": "无输出失败不扣费",
+    "Don't charge failures without output?": "开启无输出失败不扣费？",
+    "Email verification for registration is disabled": "注册邮箱验证已关闭",
+    "If this email is available for registration, we will send a verification code.": "如果该邮箱可用于注册，我们会发送验证码。",
+    "If this email is registered, we will send a password reset link.": "如果该邮箱已注册，我们会发送密码重置链接。",
+    "Invalid AstrLink import link. Please contact your administrator.": "无效的 AstrLink 导入链接。请联系您的管理员。",
+    "List available models": "列出可用模型",
+    "No-output failure": "无输出失败",
+    "OK, I understand the risk of loss": "确定，我已知晓亏损风险",
+    "Purchases count toward each user’s limit even after expiry. Set to 0 for unlimited purchases.": "按用户累计限购，套餐过期后仍计入。0 表示不限。",
+    "Read upstream resource": "读取上游资源",
+    "The upstream may still bill; you cover the loss yourself": "上游可能收费，你需要自行承担亏损",
+    "This price applies once per request, even for multiple images. Multiply by image_count to charge per image.": "一次请求生成多张图片也只计费一次。如需按张计费，请将价格乘以 image_count。",
+    "Users are not charged when the upstream returns nothing. If the upstream still bills, you pay.": "上游什么都没返回时不向用户扣费。上游照样收费的话，由你承担。"
   }
 }

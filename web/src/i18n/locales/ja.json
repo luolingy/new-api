@@ -8106,6 +8106,21 @@
     "Which part of the image stays visible when the screen crops it. Pick the side that matters for a landscape image on a portrait screen.": "画面で画像が切り取られたときに表示する部分です。横長の画像を縦長の画面で表示する場合は重要な側を選んでください。",
     "You can add at most {{count}} reference images": "参照画像は最大 {{count}} 枚まで追加できます",
     "You can attach at most {{count}} reference images": "参照画像は最大 {{count}} 枚まで添付できます",
-    "Your account is awaiting administrator approval": "アカウントは管理者の承認待ちです"
+    "Your account is awaiting administrator approval": "アカウントは管理者の承認待ちです",
+    "AstrLink": "AstrLink",
+    "Don't charge failures without output": "出力なしの失敗は課金しない",
+    "Don't charge failures without output?": "出力なしで失敗したリクエストを課金しないようにしますか？",
+    "Email verification for registration is disabled": "登録時のメール認証は無効です",
+    "If this email is available for registration, we will send a verification code.": "このメールアドレスで登録できる場合は、認証コードをお送りします。",
+    "If this email is registered, we will send a password reset link.": "このメールアドレスが登録されている場合は、パスワード再設定用のリンクをお送りします。",
+    "Invalid AstrLink import link. Please contact your administrator.": "無効な AstrLink インポートリンクです。管理者に連絡してください。",
+    "List available models": "利用可能なモデルを一覧表示",
+    "No-output failure": "出力なしの失敗",
+    "OK, I understand the risk of loss": "OK、損失のリスクを理解しました",
+    "Purchases count toward each user’s limit even after expiry. Set to 0 for unlimited purchases.": "ユーザーごとの累計購入回数です。期限切れのプランも含みます。0 は無制限です。",
+    "Read upstream resource": "上流のリソースを取得",
+    "The upstream may still bill; you cover the loss yourself": "上流が課金する可能性があり、その損失はご自身の負担になります",
+    "This price applies once per request, even for multiple images. Multiply by image_count to charge per image.": "複数の画像を生成しても、1 リクエストにつき 1 回分の料金です。画像ごとに課金するには、価格に image_count を掛けてください。",
+    "Users are not charged when the upstream returns nothing. If the upstream still bills, you pay.": "上流が何も返さない場合、ユーザーには課金しません。それでも上流が課金する場合はあなたの負担です。"
   }
 }

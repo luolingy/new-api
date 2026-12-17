@@ -234,6 +234,7 @@ var accountEmailSlots = semaphore.NewWeighted(maxAccountEmails)
 
 // WaitForAccountEmails drains accepted work after HTTP shutdown, before the
 // database closes.
+
 func WaitForAccountEmails(ctx context.Context) error {
 	if err := accountEmailSlots.Acquire(ctx, maxAccountEmails); err != nil {
 		return err
@@ -246,6 +247,7 @@ func WaitForAccountEmails(ctx context.Context) error {
 // and always answer identically so an existing address cannot be distinguished
 // from a missing one by response timing or content. Never pass a pooled Gin
 // context or the original request to the worker.
+
 func dispatchAccountEmail(c *gin.Context, email string, deliver func(email, lang, requestID string)) {
 	lang, requestID := i18n.StatedLang(c), c.GetString(common.RequestIdKey)
 	if !accountEmailSlots.TryAcquire(1) {
@@ -339,6 +341,7 @@ func deliverPasswordResetEmail(email, lang, requestID string) {
 	common.OptionMapRWMutex.RLock()
 	enabled := common.PasswordLoginEnabled
 	serverAddress := system_setting.ServerAddress
+
 	systemName := map[string]any{"SystemName": common.SystemName}
 	common.OptionMapRWMutex.RUnlock()
 	if !enabled {
@@ -358,6 +361,7 @@ func deliverPasswordResetEmail(email, lang, requestID string) {
 		i18n.Translate(lang, i18n.MsgEmailPasswordResetValidity, map[string]any{"Minutes": common.VerificationValidMinutes}))
 	common.RegisterVerificationCodeWithKey(storedEmail, code, common.PasswordResetPurpose)
 	// Keep the mailbox spelling on file for delivery, including legacy mixed-case local parts.
+
 	if err := common.SendEmail(subject, strings.TrimSpace(user.Email), content); err != nil {
 		common.ConsumeCodeWithKey(storedEmail, code, common.PasswordResetPurpose)
 		common.SysError(common.LogText("Password reset email delivery failed (request %s, error %T)", requestID, err))
