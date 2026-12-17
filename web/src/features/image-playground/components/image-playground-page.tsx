@@ -25,6 +25,7 @@ import { toast } from 'sonner'
 import { SectionPageLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   createImagePlaygroundTask,
@@ -70,8 +71,11 @@ const BATCH_CONCURRENCY = 4
 export function ImagePlayground() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [form, setForm] = useState<ImagePlaygroundForm>(
-    readStoredImagePlaygroundForm
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const [form, setForm] = useState<ImagePlaygroundForm>(() =>
+    userId === undefined
+      ? { ...DEFAULT_IMAGE_PLAYGROUND_FORM }
+      : readStoredImagePlaygroundForm(userId)
   )
   const [references, setReferences] = useState<ImagePlaygroundReference[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -132,8 +136,14 @@ export function ImagePlayground() {
   })
 
   useEffect(() => {
-    storeImagePlaygroundForm(form)
-  }, [form])
+    if (userId === undefined) return
+    storeImagePlaygroundForm(userId, form)
+  }, [form, userId])
+
+  useEffect(() => {
+    if (userId === undefined) return
+    setForm(readStoredImagePlaygroundForm(userId))
+  }, [userId])
 
   useEffect(() => {
     if (form.group !== '' || options.groups.length === 0) return

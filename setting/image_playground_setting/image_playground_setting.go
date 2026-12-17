@@ -29,7 +29,7 @@ const (
 )
 
 var defaultImagePlaygroundSetting = ImagePlaygroundSetting{
-	Enabled:            true,
+	Enabled:            false,
 	MaxReferenceImages: 16,
 	MaxImagesPerTask:   10,
 	RetentionDays:      7,

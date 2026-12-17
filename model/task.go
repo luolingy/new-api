@@ -196,6 +196,13 @@ type TaskBillingContext struct {
 	OriginModelName string                       `json:"origin_model_name,omitempty"` // 模型名称，必须为OriginModelName
 	PerCallBilling  bool                         `json:"per_call_billing,omitempty"`  // 按次计费：跳过轮询阶段的差额结算
 	TieredSnapshot  *billingexpr.BillingSnapshot `json:"tiered_snapshot,omitempty"`
+	// TokenBillingRatio is the complete per-token multiplier frozen at
+	// submission: model ratio × channel ratio × group ratio. Older tasks lack
+	// it and fall back to reading the then-current pricing.
+	TokenBillingRatio float64 `json:"token_billing_ratio,omitempty"`
+	// TokenGroupRatio is the group ratio captured separately when the token
+	// ratio above is present, kept for logs and older settlement paths.
+	TokenGroupRatio float64 `json:"token_group_ratio,omitempty"`
 }
 
 // ResultRetrievable reports whether retrieval surfaces (native query routes,

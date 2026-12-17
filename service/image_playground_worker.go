@@ -24,14 +24,23 @@ import (
 )
 
 const (
-	imagePlaygroundRequestTimeout = 30 * time.Minute
-	imagePlaygroundAssetMaxBytes  = 64 << 20
-	imagePlaygroundQueueSize      = 128
-	imagePlaygroundWorkers        = 2
-	imagePlaygroundTokenTTL       = 3 * 3600
+	imagePlaygroundRequestTimeout  = 30 * time.Minute
+	imagePlaygroundAssetMaxBytes   = 64 << 20
+	imagePlaygroundQueueSize       = 128
+	imagePlaygroundWorkers         = 2
+	imagePlaygroundTokenTTL        = 3 * 3600
+	imagePlaygroundMaxAssets       = 10
+	imagePlaygroundMaxStreamBytes  = 256 << 20
+	imagePlaygroundMaxStreamEvents = 1024
+	imagePlaygroundActiveMaxAge    = 24 * time.Hour
 )
 
 var imagePlaygroundQueue = make(chan string, imagePlaygroundQueueSize)
+
+var imagePlaygroundRunning = struct {
+	sync.Mutex
+	cancels map[string]context.CancelFunc
+}{cancels: map[string]context.CancelFunc{}}
 
 var imagePlaygroundHTTPClient = &http.Client{Timeout: imagePlaygroundRequestTimeout}
 
@@ -77,7 +86,10 @@ func StartImagePlaygroundWorker() {
 			go imagePlaygroundWorkerLoop()
 		}
 		for _, taskId := range pending {
-			ImagePlaygroundEnqueue(taskId)
+			if err := ImagePlaygroundEnqueue(taskId); err != nil {
+				common.SysError("failed to restore image playground task " + taskId + ": " + err.Error())
+				FailImagePlaygroundTask(taskId, "服务重启后任务未能重新排队，请重新提交")
+			}
 		}
 	}()
 	go imagePlaygroundPruneLoop()
@@ -99,15 +111,18 @@ func waitForImagePlaygroundServer() {
 	common.SysError("image playground: local server port never became reachable, queued tasks were not started")
 }
 
-// ImagePlaygroundEnqueue schedules a queued task for generation.
-func ImagePlaygroundEnqueue(taskId string) {
+// ImagePlaygroundEnqueue schedules a queued task for generation. It returns an
+// error when the bounded queue is full instead of leaving the task queued.
+func ImagePlaygroundEnqueue(taskId string) error {
 	if taskId == "" {
-		return
+		return fmt.Errorf("task id is empty")
 	}
 	select {
 	case imagePlaygroundQueue <- taskId:
+		return nil
 	default:
 		common.SysError("image playground queue is full, task " + taskId + " was not scheduled")
+		return fmt.Errorf("image playground queue is full")
 	}
 }
 
@@ -130,7 +145,21 @@ func runImagePlaygroundTask(taskId string) {
 	if !ok {
 		return
 	}
-	err := executeImagePlaygroundTask(task)
+	ctx, cancel := context.WithCancel(context.Background())
+	imagePlaygroundRunning.Lock()
+	imagePlaygroundRunning.cancels[taskId] = cancel
+	imagePlaygroundRunning.Unlock()
+	defer func() {
+		cancel()
+		imagePlaygroundRunning.Lock()
+		delete(imagePlaygroundRunning.cancels, taskId)
+		imagePlaygroundRunning.Unlock()
+	}()
+	err := executeImagePlaygroundTask(ctx, task)
+	if !imagePlaygroundTaskExists(task.Id) {
+		_ = os.RemoveAll(imagePlaygroundTaskDir(task))
+		return
+	}
 	if err != nil {
 		task.Status = ImagePlaygroundStatusFailed
 		task.Error = err.Error()
@@ -142,12 +171,15 @@ func runImagePlaygroundTask(taskId string) {
 	task.FinishedAt = time.Now().Unix()
 	RemoveImagePlaygroundReferences(task)
 	RemoveImagePlaygroundPartial(task)
+	if task.TaskTokenId != 0 {
+		task.TaskTokenId = 0
+	}
 	if saveErr := SaveImagePlaygroundTask(task); saveErr != nil {
 		common.SysError("failed to save image playground task result: " + saveErr.Error())
 	}
 }
 
-func executeImagePlaygroundTask(task *ImagePlaygroundTask) error {
+func executeImagePlaygroundTask(ctx context.Context, task *ImagePlaygroundTask) error {
 	body, contentType, err := buildImagePlaygroundRequestBody(task)
 	if err != nil {
 		return err
@@ -155,6 +187,10 @@ func executeImagePlaygroundTask(task *ImagePlaygroundTask) error {
 	token, err := createImagePlaygroundToken(task)
 	if err != nil {
 		return fmt.Errorf("创建任务凭证失败：%w", err)
+	}
+	task.TaskTokenId = token.Id
+	if saveErr := SaveImagePlaygroundTask(task); saveErr != nil {
+		common.SysError("failed to save image playground task token id: " + saveErr.Error())
 	}
 	defer func() {
 		if deleteErr := token.Delete(); deleteErr != nil {
@@ -167,7 +203,7 @@ func executeImagePlaygroundTask(task *ImagePlaygroundTask) error {
 		requestPath = "/v1/images/edits"
 	}
 	endpoint := "http://127.0.0.1:" + imagePlaygroundServerPort() + requestPath
-	ctx, cancel := context.WithTimeout(context.Background(), imagePlaygroundRequestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, imagePlaygroundRequestTimeout)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
@@ -191,7 +227,7 @@ func executeImagePlaygroundTask(task *ImagePlaygroundTask) error {
 		return fmt.Errorf("%s", extractImagePlaygroundError(errorBody, response.StatusCode))
 	}
 	if isImagePlaygroundEventStream(response) {
-		assets, streamErr := consumeImagePlaygroundStream(task, response.Body)
+		assets, streamErr := consumeImagePlaygroundStreamWithContext(ctx, task, response.Body)
 		if streamErr != nil {
 			return streamErr
 		}
@@ -331,16 +367,34 @@ func createImagePlaygroundToken(task *ImagePlaygroundTask) (*model.Token, error)
 // deleteStaleImagePlaygroundTokens removes task credentials left behind by an
 // interrupted run so they can never be reused.
 func deleteStaleImagePlaygroundTokens() {
-	tokens := make([]*model.Token, 0, 16)
-	if err := model.DB.
-		Where("name LIKE ?", "image-playground-%").
-		Find(&tokens).Error; err != nil {
-		common.SysError("failed to load stale image playground tokens: " + err.Error())
-		return
+	imagePlaygroundStore.RLock()
+	tasks := make([]*ImagePlaygroundTask, 0, len(imagePlaygroundStore.tasks))
+	for _, task := range imagePlaygroundStore.tasks {
+		copied := *task
+		tasks = append(tasks, &copied)
 	}
-	for _, token := range tokens {
-		if err := token.Delete(); err != nil {
-			common.SysError("failed to delete stale image playground token: " + err.Error())
+	imagePlaygroundStore.RUnlock()
+	for _, task := range tasks {
+		if task.TaskTokenId != 0 {
+			token := &model.Token{}
+			if err := model.DB.First(token, task.TaskTokenId).Error; err == nil && token.Name == "image-playground-"+task.Id {
+				if err := token.Delete(); err != nil {
+					common.SysError("failed to delete stale image playground token: " + err.Error())
+				}
+			}
+			continue
+		}
+		// Tasks persisted before TaskTokenId existed: only delete the exact
+		// per-task credential name, never an arbitrary user token sharing the prefix.
+		tokens := make([]*model.Token, 0, 1)
+		if err := model.DB.Where("name = ?", "image-playground-"+task.Id).Find(&tokens).Error; err != nil {
+			common.SysError("failed to load stale image playground token: " + err.Error())
+			continue
+		}
+		for _, token := range tokens {
+			if err := token.Delete(); err != nil {
+				common.SysError("failed to delete stale image playground token: " + err.Error())
+			}
 		}
 	}
 }
@@ -377,6 +431,9 @@ func storeImagePlaygroundResponse(task *ImagePlaygroundTask, payload []byte) ([]
 }
 
 func storeImagePlaygroundItems(task *ImagePlaygroundTask, items []imagePlaygroundResponseItem) ([]ImagePlaygroundAsset, error) {
+	if len(items) > imagePlaygroundMaxAssets {
+		return nil, fmt.Errorf("上游返回的图片数量超过上限")
+	}
 	assets := make([]ImagePlaygroundAsset, 0, len(items))
 	for index, item := range items {
 		data, err := loadImagePlaygroundImageBytes(item.Url, item.B64Json)
@@ -393,6 +450,10 @@ func storeImagePlaygroundItems(task *ImagePlaygroundTask, items []imagePlaygroun
 }
 
 func loadImagePlaygroundImageBytes(rawURL string, b64 string) ([]byte, error) {
+	return loadImagePlaygroundImageBytesWithContext(context.Background(), rawURL, b64)
+}
+
+func loadImagePlaygroundImageBytesWithContext(ctx context.Context, rawURL string, b64 string) ([]byte, error) {
 	if b64 != "" {
 		return decodeImagePlaygroundBase64(b64)
 	}
@@ -418,7 +479,7 @@ func loadImagePlaygroundImageBytes(rawURL string, b64 string) ([]byte, error) {
 	if err := ValidateForcedSSRFProtectedFetchURL(parsedURL.String()); err != nil {
 		return nil, fmt.Errorf("图片地址被拒绝: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
@@ -494,7 +555,12 @@ type imagePlaygroundStreamEvent struct {
 // (image_generation.partial_image / .completed / image.generation.result) and a
 // plain JSON payload wrapped in a data frame.
 func consumeImagePlaygroundStream(task *ImagePlaygroundTask, body io.Reader) ([]ImagePlaygroundAsset, error) {
-	scanner := bufio.NewScanner(body)
+	return consumeImagePlaygroundStreamWithContext(context.Background(), task, body)
+}
+
+func consumeImagePlaygroundStreamWithContext(ctx context.Context, task *ImagePlaygroundTask, body io.Reader) ([]ImagePlaygroundAsset, error) {
+	limited := &imagePlaygroundByteLimitReader{reader: body, remaining: imagePlaygroundMaxStreamBytes}
+	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 0, 64*1024), imagePlaygroundAssetMaxBytes)
 	dataLines := make([]string, 0, 4)
 	completed := make([]imagePlaygroundResponseItem, 0, 4)
@@ -502,12 +568,18 @@ func consumeImagePlaygroundStream(task *ImagePlaygroundTask, body io.Reader) ([]
 	eventCount := 0
 
 	handleEvent := func(payload string) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		event := imagePlaygroundStreamEvent{}
 		if err := common.Unmarshal([]byte(payload), &event); err != nil {
 			// Unknown non-JSON frame, ignore it instead of failing the task.
 			return nil
 		}
 		eventCount++
+		if eventCount > imagePlaygroundMaxStreamEvents {
+			return fmt.Errorf("流式响应事件数量超过上限")
+		}
 		if event.Error != nil && strings.TrimSpace(event.Error.Message) != "" {
 			return fmt.Errorf("%s", event.Error.Message)
 		}
@@ -537,6 +609,9 @@ func consumeImagePlaygroundStream(task *ImagePlaygroundTask, body io.Reader) ([]
 			return nil
 		}
 		if event.B64Json != "" || event.Url != "" {
+			if len(completed) >= imagePlaygroundMaxAssets {
+				return fmt.Errorf("流式响应图片数量超过上限")
+			}
 			completed = append(completed, imagePlaygroundResponseItem{
 				B64Json:       event.B64Json,
 				Url:           event.Url,
@@ -578,6 +653,9 @@ func consumeImagePlaygroundStream(task *ImagePlaygroundTask, body io.Reader) ([]
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("读取流式响应失败：%w", err)
 	}
+	if limited.exceeded {
+		return nil, fmt.Errorf("流式响应超过大小上限")
+	}
 	if len(dataLines) > 0 {
 		payload := strings.Join(dataLines, "\n")
 		if strings.TrimSpace(payload) != "[DONE]" {
@@ -596,4 +674,27 @@ func consumeImagePlaygroundStream(task *ImagePlaygroundTask, body io.Reader) ([]
 		return storeImagePlaygroundItems(task, completed)
 	}
 	return nil, fmt.Errorf("流式响应已结束但未返回图片数据")
+}
+
+type imagePlaygroundByteLimitReader struct {
+	reader    io.Reader
+	remaining int64
+	exceeded  bool
+}
+
+func (r *imagePlaygroundByteLimitReader) Read(p []byte) (int, error) {
+	if r.exceeded {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > r.remaining+1 {
+		p = p[:r.remaining+1]
+	}
+	n, err := r.reader.Read(p)
+	if int64(n) > r.remaining {
+		r.exceeded = true
+		r.remaining = 0
+		return 0, io.EOF
+	}
+	r.remaining -= int64(n)
+	return n, err
 }

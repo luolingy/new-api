@@ -336,7 +336,11 @@ func CreateImagePlaygroundTask(c *gin.Context) {
 			return
 		}
 	}
-	service.ImagePlaygroundEnqueue(task.Id)
+	if err := service.ImagePlaygroundEnqueue(task.Id); err != nil {
+		service.DeleteImagePlaygroundTask(userId, task.Id)
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "生图队列已满，请稍后再试"})
+		return
+	}
 	common.ApiSuccess(c, imagePlaygroundTaskResponse(task))
 }
 

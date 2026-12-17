@@ -390,12 +390,44 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 	}
 
 	modelName := taskModelName(task)
+	var tokenRatio float64
+	if bc := task.PrivateData.BillingContext; bc != nil && bc.TokenBillingRatio > 0 {
+		// Use the ratio frozen at submission so later price changes cannot
+		// alter the settlement of an already accepted task.
+		tokenRatio = bc.TokenBillingRatio
+	} else {
+		tokenRatio = taskTokenBillingRatio(task, modelName)
+	}
+	if tokenRatio <= 0 {
+		return false
+	}
 
+	// 计算 OtherRatios 乘积（视频折扣、时长等）
+	otherMultiplier := 1.0
+	if priceData := taskBillingContextPriceData(task.PrivateData.BillingContext); priceData != nil {
+		otherMultiplier = priceData.OtherRatioMultiplier()
+	}
+
+	// 计算实际应扣费额度: totalTokens * 冻结倍率 * otherMultiplier（饱和转换，防止溢出成负数）
+	actualQuota, clamp := common.QuotaFromFloatChecked(float64(totalTokens) * tokenRatio * otherMultiplier)
+
+	reason := common.NewMessage("Recalculated from tokens: tokens {{tokens}}, billing ratio {{model_ratio}}, other multiplier {{other_multiplier}}", map[string]any{
+		"tokens":           totalTokens,
+		"model_ratio":      fmt.Sprintf("%.2f", tokenRatio),
+		"other_multiplier": fmt.Sprintf("%.4f", otherMultiplier),
+	})
+	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
+	return true
+}
+
+// taskTokenBillingRatio is the legacy settlement path for tasks submitted
+// before TokenBillingRatio was persisted.
+func taskTokenBillingRatio(task *model.Task, modelName string) float64 {
 	// 获取模型价格和倍率
 	modelRatio, hasRatioSetting, _ := ratio_setting.GetModelRatio(modelName)
 	// 只有配置了倍率(非固定价格)时才按 token 重新计费
 	if !hasRatioSetting || modelRatio <= 0 {
-		return false
+		return 0
 	}
 	// 同一模型在不同渠道价格不同：结算沿用提交时渠道的价格倍率，
 	// 否则预扣按渠道价、结算按全局价，差额结算会算错。
@@ -412,7 +444,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		}
 	}
 	if group == "" {
-		return false
+		return 0
 	}
 
 	groupRatio := ratio_setting.GetGroupRatio(group)
@@ -425,23 +457,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		finalGroupRatio = groupRatio
 	}
 
-	// 计算 OtherRatios 乘积（视频折扣、时长等）
-	otherMultiplier := 1.0
-	if priceData := taskBillingContextPriceData(task.PrivateData.BillingContext); priceData != nil {
-		otherMultiplier = priceData.OtherRatioMultiplier()
-	}
-
-	// 计算实际应扣费额度: totalTokens * modelRatio * groupRatio * otherMultiplier（饱和转换，防止溢出成负数）
-	actualQuota, clamp := common.QuotaFromFloatChecked(float64(totalTokens) * modelRatio * finalGroupRatio * otherMultiplier)
-
-	reason := common.NewMessage("Recalculated from tokens: tokens {{tokens}}, model ratio {{model_ratio}}, group ratio {{group_ratio}}, other multiplier {{other_multiplier}}", map[string]any{
-		"tokens":           totalTokens,
-		"model_ratio":      fmt.Sprintf("%.2f", modelRatio),
-		"group_ratio":      fmt.Sprintf("%.2f", finalGroupRatio),
-		"other_multiplier": fmt.Sprintf("%.4f", otherMultiplier),
-	})
-	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
-	return true
+	return modelRatio * finalGroupRatio
 }
 
 // EvaluateTaskCompletionUsage evaluates actual facts against the frozen task

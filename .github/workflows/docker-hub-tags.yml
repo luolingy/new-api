@@ -35,18 +35,12 @@ on:
         options:
           - "true"
           - "false"
-      token:
-        description: "Optional Docker Hub PAT (Read/Write/Delete). Empty uses DOCKERHUB_TOKEN secret."
-        required: false
-        default: ""
-        type: string
-
 jobs:
   manage:
     runs-on: ubuntu-latest
     env:
       DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
-      DH_TOKEN: ${{ inputs.token != '' && inputs.token || secrets.DOCKERHUB_TOKEN }}
+      DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
       MODE: ${{ inputs.mode }}
       KEEP: ${{ inputs.keep }}
       DRY_RUN: ${{ inputs.dry_run }}
@@ -56,6 +50,12 @@ jobs:
       - name: List / prune tags via registry v2 API
         run: |
           set -euo pipefail
+          # Inputs are data, never shell code: validate before use.
+          case "$MODE" in list|prune) ;; *) echo "::error::invalid mode"; exit 1;; esac
+          case "$DRY_RUN" in true|false) ;; *) echo "::error::invalid dry_run"; exit 1;; esac
+          if ! printf '%s' "$KEEP" | grep -Eq '^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$'; then
+            echo "::error::invalid keep list"; exit 1
+          fi
           ACCEPT='application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.manifest.v1+json'
 
           if [ -z "${DH_TOKEN:-}" ]; then
@@ -95,7 +95,7 @@ jobs:
           # Normalise keep list.
           IFS=',' read -ra KA <<< "$KEEP"
           : > keep.txt
-          for k in "${KA[@]}"; do k=$(echo "$k" | xargs); [ -n "$k" ] && echo "$k" >> keep.txt; done
+          for k in "${KA[@]}"; do [ -n "$k" ] && echo "$k" >> keep.txt; done
           sort -u keep.txt -o keep.txt
 
           # Resolve digest of every tag.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
 
 	"github.com/gin-gonic/gin"
@@ -270,6 +271,28 @@ func ChannelRateLimitPass(c *gin.Context, channelId, rpmLimit, tpmLimit, estimat
 		}
 	}
 	return true, 0
+}
+
+// CheckChannelRateLimitForRequest records the selected channel's limits in the
+// request context and applies its RPM/TPM admission check. It is used both by
+// the distributor's first selection and by every retry that switches channel.
+func CheckChannelRateLimitForRequest(c *gin.Context, channel *model.Channel) (bool, int64) {
+	if channel == nil {
+		return true, 0
+	}
+	c.Set("channel_rpm_limit", channel.RpmLimit)
+	c.Set("channel_tpm_limit", channel.TpmLimit)
+	estimated := 0
+	if channel.TpmLimit > 0 {
+		if storage, err := common.GetRequestBody(c); err == nil {
+			if bodyStorage, ok := storage.(common.BodyStorage); ok {
+				if body, err := bodyStorage.Bytes(); err == nil {
+					estimated = EstimateRequestInputTokens(body)
+				}
+			}
+		}
+	}
+	return ChannelRateLimitPass(c, channel.Id, channel.RpmLimit, channel.TpmLimit, estimated)
 }
 
 // channelRateLimitRetryAfter 复用令牌级限制的 429 持续时间配置。

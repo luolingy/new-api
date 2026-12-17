@@ -49,3 +49,8 @@ go.work.sum
 
 # Local vendored app checkout accidentally committed as a (broken) submodule.
 temp/gpt_image_playground/
+
+# Sensitive local dumps / editor swap files must never be committed again.
+temp/*.sql
+*.swp
+*.swo

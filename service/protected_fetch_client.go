@@ -29,9 +29,41 @@ type ssrfProtectedRoundTripper struct {
 	dialContext   func(ctx context.Context, network, address string) (net.Conn, error)
 	getProtection func() (*common.SSRFProtection, bool, error)
 	proxy         func(*http.Request) (*url.URL, error)
+	forced        bool
 
 	mutex      sync.Mutex
 	transports map[string]*http.Transport
+}
+
+// currentForcedFetchProtection builds the fetch policy without consulting the
+// global EnableSSRFProtection switch. Provider-supplied download URLs must not
+// lose protection just because the operator disabled it for another path.
+func currentForcedFetchProtection() (*common.SSRFProtection, bool, error) {
+	fetchSetting := system_setting.GetFetchSetting()
+	protection, err := common.NewSSRFProtectionFromFetchSetting(
+		fetchSetting.AllowPrivateIp,
+		fetchSetting.DomainFilterMode,
+		fetchSetting.IpFilterMode,
+		fetchSetting.DomainList,
+		fetchSetting.IpList,
+		fetchSetting.MinAllowedPorts(),
+		fetchSetting.ApplyIPFilterForDomain,
+	)
+	if err != nil {
+		return nil, true, err
+	}
+	return protection, true, nil
+}
+
+func checkForcedProtectedFetchRedirect(req *http.Request, via []*http.Request) error {
+	urlStr := req.URL.String()
+	if err := ValidateForcedSSRFProtectedFetchURL(urlStr); err != nil {
+		return fmt.Errorf("redirect to %s blocked: %v", urlStr, err)
+	}
+	if len(via) >= 10 {
+		return fmt.Errorf("stopped after 10 redirects")
+	}
+	return nil
 }
 
 func currentFetchProtection() (*common.SSRFProtection, bool, error) {
@@ -64,6 +96,14 @@ func newProtectedFetchHTTPClientWithDialer(resolver ssrfResolver, dialContext fu
 }
 
 func newProtectedFetchHTTPClientWithProxy(resolver ssrfResolver, dialContext func(ctx context.Context, network, address string) (net.Conn, error), getProtection func() (*common.SSRFProtection, bool, error), proxy func(*http.Request) (*url.URL, error)) *http.Client {
+	return newProtectedFetchHTTPClientWithConfig(resolver, dialContext, getProtection, proxy, false)
+}
+
+func newForcedProtectedFetchHTTPClient() *http.Client {
+	return newProtectedFetchHTTPClientWithConfig(nil, nil, currentForcedFetchProtection, http.ProxyFromEnvironment, true)
+}
+
+func newProtectedFetchHTTPClientWithConfig(resolver ssrfResolver, dialContext func(ctx context.Context, network, address string) (net.Conn, error), getProtection func() (*common.SSRFProtection, bool, error), proxy func(*http.Request) (*url.URL, error), forced bool) *http.Client {
 	if resolver == nil {
 		resolver = net.DefaultResolver
 	}
@@ -75,7 +115,11 @@ func newProtectedFetchHTTPClientWithProxy(resolver ssrfResolver, dialContext fun
 		dialContext = netDialer.DialContext
 	}
 	if getProtection == nil {
-		getProtection = currentFetchProtection
+		if forced {
+			getProtection = currentForcedFetchProtection
+		} else {
+			getProtection = currentFetchProtection
+		}
 	}
 	if proxy == nil {
 		proxy = http.ProxyFromEnvironment
@@ -88,8 +132,13 @@ func newProtectedFetchHTTPClientWithProxy(resolver ssrfResolver, dialContext fun
 			getProtection: getProtection,
 			proxy:         proxy,
 			transports:    make(map[string]*http.Transport),
+			forced:        forced,
 		},
-		CheckRedirect: checkProtectedFetchRedirect,
+	}
+	if forced {
+		client.CheckRedirect = checkForcedProtectedFetchRedirect
+	} else {
+		client.CheckRedirect = checkProtectedFetchRedirect
 	}
 	if common.RelayTimeout != 0 {
 		client.Timeout = time.Duration(common.RelayTimeout) * time.Second
@@ -101,7 +150,13 @@ func (t *ssrfProtectedRoundTripper) RoundTrip(req *http.Request) (*http.Response
 	if req == nil || req.URL == nil {
 		return nil, fmt.Errorf("invalid request")
 	}
-	if err := ValidateSSRFProtectedFetchURL(req.URL.String()); err != nil {
+	var err error
+	if t.forced {
+		err = ValidateForcedSSRFProtectedFetchURL(req.URL.String())
+	} else {
+		err = ValidateSSRFProtectedFetchURL(req.URL.String())
+	}
+	if err != nil {
 		return nil, err
 	}
 

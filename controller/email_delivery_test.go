@@ -260,12 +260,15 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}))
 	previousDB, previousRedis, previousServerAddress, previousValidMinutes := model.DB, common.RedisEnabled, system_setting.ServerAddress, common.VerificationValidMinutes
+	previousLogin := common.PasswordLoginEnabled
+	common.PasswordLoginEnabled = true
 	model.DB, common.RedisEnabled, system_setting.ServerAddress = db, false, "https://gateway.example"
 	t.Cleanup(func() {
 		model.DB = previousDB
 		common.RedisEnabled = previousRedis
 		system_setting.ServerAddress = previousServerAddress
 		common.VerificationValidMinutes = previousValidMinutes
+		common.PasswordLoginEnabled = previousLogin
 		common.DeleteKey("victim+tag@example.com", common.PasswordResetPurpose)
 		common.DeleteKey("victim+tag@exámple.com", common.PasswordResetPurpose)
 	})
@@ -325,6 +328,7 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	ctx, _ := gin.CreateTestContext(resp)
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape("victim+tag@exámple.com"), nil)
 	SendPasswordResetEmail(ctx)
+	require.NoError(t, WaitForAccountEmails(t.Context()))
 	require.Equal(t, http.StatusOK, resp.Code)
 	assert.Contains(t, resp.Body.String(), `"success":true`)
 	assert.Empty(t, delivered)
@@ -334,6 +338,7 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	ctx, _ = gin.CreateTestContext(resp)
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape("VICTIM+TAG@EXAMPLE.COM"), nil)
 	SendPasswordResetEmail(ctx)
+	require.NoError(t, WaitForAccountEmails(t.Context()))
 	require.Equal(t, http.StatusOK, resp.Code)
 	require.Len(t, delivered, 1)
 	assert.Equal(t, []string{victim.Email}, delivered[0].To)
@@ -382,6 +387,7 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	ctx, _ = gin.CreateTestContext(resp)
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape("victim+tag@example.com"), nil)
 	SendPasswordResetEmail(ctx)
+	require.NoError(t, WaitForAccountEmails(t.Context()))
 	require.Len(t, delivered, 2)
 	failedMatches := tokenRe.FindStringSubmatch(delivered[1].HTML)
 	require.Len(t, failedMatches, 3)
@@ -392,6 +398,7 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	ctx, _ = gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape(victim.Email), nil)
 	SendPasswordResetEmail(ctx)
+	require.NoError(t, WaitForAccountEmails(t.Context()))
 	require.Len(t, delivered, 3)
 	assert.True(t, common.ConsumeCodeWithKey(model.NormalizeEmail(victim.Email), replacementCode, common.PasswordResetPurpose))
 

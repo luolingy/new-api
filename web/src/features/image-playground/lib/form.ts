@@ -22,9 +22,15 @@ import {
 } from '../constants'
 import type { ImagePlaygroundForm } from '../types'
 
-export function readStoredImagePlaygroundForm(): ImagePlaygroundForm {
+export function imagePlaygroundStorageKey(userId: number | string): string {
+  return `${IMAGE_PLAYGROUND_STORAGE_KEY}:${userId}`
+}
+
+export function readStoredImagePlaygroundForm(
+  userId: number | string
+): ImagePlaygroundForm {
   try {
-    const raw = window.localStorage.getItem(IMAGE_PLAYGROUND_STORAGE_KEY)
+    const raw = window.localStorage.getItem(imagePlaygroundStorageKey(userId))
     if (!raw) return { ...DEFAULT_IMAGE_PLAYGROUND_FORM }
     const parsed = JSON.parse(raw) as Partial<ImagePlaygroundForm>
     return normalizeImagePlaygroundForm(parsed)
@@ -33,10 +39,13 @@ export function readStoredImagePlaygroundForm(): ImagePlaygroundForm {
   }
 }
 
-export function storeImagePlaygroundForm(form: ImagePlaygroundForm): void {
+export function storeImagePlaygroundForm(
+  userId: number | string,
+  form: ImagePlaygroundForm
+): void {
   try {
     window.localStorage.setItem(
-      IMAGE_PLAYGROUND_STORAGE_KEY,
+      imagePlaygroundStorageKey(userId),
       JSON.stringify(form)
     )
   } catch {

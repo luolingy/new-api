@@ -356,6 +356,20 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	if newAPIError != nil {
 		return nil, newAPIError
 	}
+	if allowed, retryAfter := service.CheckChannelRateLimitForRequest(c, channel); !allowed {
+		c.Header("Retry-After", fmt.Sprintf("%d", retryAfter))
+		return nil, types.NewErrorWithStatusCode(
+			fmt.Errorf("%s", i18n.T(c, i18n.MsgChannelRateLimitReached, map[string]any{
+				"Channel":    channel.Name,
+				"Requests":   channel.RpmLimit,
+				"Tokens":     channel.TpmLimit,
+				"RetryAfter": retryAfter,
+			})),
+			types.ErrorCodeGetChannelFailed,
+			http.StatusTooManyRequests,
+			types.ErrOptionWithSkipRetry(),
+		)
+	}
 	return channel, nil
 }
 
@@ -685,6 +699,17 @@ func executeTaskSubmissionWith(
 					taskErr = service.TaskErrorWrapperLocal(setupErr.Err, "setup_locked_channel_failed", http.StatusInternalServerError)
 					break
 				}
+				if allowed, retryAfter := service.CheckChannelRateLimitForRequest(c, channel); !allowed {
+					c.Header("Retry-After", fmt.Sprintf("%d", retryAfter))
+					taskErr = service.TaskErrorWrapperLocal(fmt.Errorf("%s", i18n.T(c, i18n.MsgChannelRateLimitReached, map[string]any{
+						"Channel":    channel.Name,
+						"Requests":   channel.RpmLimit,
+						"Tokens":     channel.TpmLimit,
+						"RetryAfter": retryAfter,
+					})), "channel_rate_limit_reached", http.StatusTooManyRequests)
+					taskErr.NoRetry = true
+					break
+				}
 			}
 		} else {
 			var channelErr *types.NewAPIError
@@ -805,6 +830,10 @@ func executeTaskSubmissionWith(
 		OriginModelName: relayInfo.OriginModelName,
 		PerCallBilling:  common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
 		TieredSnapshot:  relayInfo.TieredBillingSnapshot,
+	}
+	if !relayInfo.PriceData.UsePrice {
+		task.PrivateData.BillingContext.TokenBillingRatio = relayInfo.PriceData.ModelRatio * relayInfo.PriceData.GroupRatioInfo.GroupRatio
+		task.PrivateData.BillingContext.TokenGroupRatio = relayInfo.PriceData.GroupRatioInfo.GroupRatio
 	}
 	task.Quota = result.Quota
 	task.Data = result.TaskData

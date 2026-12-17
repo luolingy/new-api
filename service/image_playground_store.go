@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 )
 
 // Offline image playground tasks are stored on disk so they survive a client
@@ -63,6 +64,7 @@ type ImagePlaygroundTask struct {
 	PartialImages  int                     `json:"partial_images,omitempty"`
 	ResponseFormat string                  `json:"response_format,omitempty"`
 	ReferenceFiles []string                `json:"reference_files,omitempty"`
+	TaskTokenId    int                     `json:"task_token_id,omitempty"`
 	Assets         []ImagePlaygroundAsset  `json:"assets,omitempty"`
 	Partial        *ImagePlaygroundPartial `json:"partial,omitempty"`
 	Error          string                  `json:"error,omitempty"`
@@ -267,9 +269,49 @@ func DeleteImagePlaygroundTask(userId int, taskId string) bool {
 		return false
 	}
 	delete(imagePlaygroundStore.tasks, taskId)
+	tokenId := task.TaskTokenId
 	imagePlaygroundStore.Unlock()
+	imagePlaygroundRunning.Lock()
+	if cancel := imagePlaygroundRunning.cancels[taskId]; cancel != nil {
+		cancel()
+	}
+	imagePlaygroundRunning.Unlock()
 	_ = os.RemoveAll(imagePlaygroundTaskDir(task))
+	if tokenId != 0 {
+		token := &model.Token{}
+		if err := model.DB.First(token, tokenId).Error; err == nil && token.Name == "image-playground-"+task.Id {
+			if deleteErr := token.Delete(); deleteErr != nil {
+				common.SysError("failed to delete image playground task token: " + deleteErr.Error())
+			}
+		}
+	}
 	return true
+}
+
+func imagePlaygroundTaskExists(taskId string) bool {
+	imagePlaygroundStore.RLock()
+	defer imagePlaygroundStore.RUnlock()
+	_, ok := imagePlaygroundStore.tasks[taskId]
+	return ok
+}
+
+// FailImagePlaygroundTask marks a queued task failed when it cannot be
+// scheduled, so it does not remain active forever.
+func FailImagePlaygroundTask(taskId, reason string) {
+	imagePlaygroundStore.Lock()
+	task, ok := imagePlaygroundStore.tasks[taskId]
+	if !ok || (task.Status != ImagePlaygroundStatusQueued && task.Status != ImagePlaygroundStatusRunning) {
+		imagePlaygroundStore.Unlock()
+		return
+	}
+	task.Status = ImagePlaygroundStatusFailed
+	task.Error = reason
+	task.FinishedAt = time.Now().Unix()
+	copied := *task
+	if err := saveImagePlaygroundTaskLocked(&copied); err != nil {
+		common.SysError("failed to save failed image playground task: " + err.Error())
+	}
+	imagePlaygroundStore.Unlock()
 }
 
 // WriteImagePlaygroundReference stores one uploaded reference image and
@@ -407,17 +449,20 @@ func RecoverImagePlaygroundTasks() []string {
 // PruneImagePlaygroundTasks deletes task directories older than retentionDays.
 // A zero retention keeps tasks until the user removes them.
 func PruneImagePlaygroundTasks(retentionDays int) {
-	if retentionDays <= 0 {
-		return
+	now := time.Now()
+	retentionCutoff := int64(0)
+	if retentionDays > 0 {
+		retentionCutoff = now.Add(-time.Duration(retentionDays) * 24 * time.Hour).Unix()
 	}
-	cutoff := time.Now().Add(-time.Duration(retentionDays) * 24 * time.Hour).Unix()
+	activeCutoff := now.Add(-imagePlaygroundActiveMaxAge).Unix()
 	imagePlaygroundStore.Lock()
 	expired := make([]*ImagePlaygroundTask, 0, 8)
 	for id, task := range imagePlaygroundStore.tasks {
 		if task.Status == ImagePlaygroundStatusQueued || task.Status == ImagePlaygroundStatusRunning {
-			continue
-		}
-		if task.CreatedAt > cutoff {
+			if task.CreatedAt > activeCutoff {
+				continue
+			}
+		} else if retentionDays <= 0 || task.CreatedAt > retentionCutoff {
 			continue
 		}
 		delete(imagePlaygroundStore.tasks, id)
@@ -425,6 +470,11 @@ func PruneImagePlaygroundTasks(retentionDays int) {
 	}
 	imagePlaygroundStore.Unlock()
 	for _, task := range expired {
+		imagePlaygroundRunning.Lock()
+		if cancel := imagePlaygroundRunning.cancels[task.Id]; cancel != nil {
+			cancel()
+		}
+		imagePlaygroundRunning.Unlock()
 		_ = os.RemoveAll(imagePlaygroundTaskDir(task))
 	}
 }

@@ -21,9 +21,11 @@ import (
 )
 
 var (
-	httpClient              *http.Client
-	ssrfProtectedHTTPClient *http.Client
-	proxyClients            = proxyHTTPClientCache{
+	httpClient                        *http.Client
+	ssrfProtectedHTTPClient           *http.Client
+	forcedSSRFProtectedHTTPClient     *http.Client
+	forcedSSRFProtectedHTTPClientOnce sync.Once
+	proxyClients                      = proxyHTTPClientCache{
 		clients: make(map[string]*http.Client),
 		aliases: make(map[string]string),
 	}
@@ -177,10 +179,10 @@ func GetSSRFProtectedHTTPClient() *http.Client {
 // protection cannot be disabled fleet-wide for one benign reason and silently
 // reopen an internal-network reach.
 func GetForcedSSRFProtectedHTTPClient() *http.Client {
-	if ssrfProtectedHTTPClient == nil {
-		ssrfProtectedHTTPClient = newProtectedFetchHTTPClient()
-	}
-	return ssrfProtectedHTTPClient
+	forcedSSRFProtectedHTTPClientOnce.Do(func() {
+		forcedSSRFProtectedHTTPClient = newForcedProtectedFetchHTTPClient()
+	})
+	return forcedSSRFProtectedHTTPClient
 }
 
 // ValidateForcedSSRFProtectedFetchURL enforces the SSRF policy without

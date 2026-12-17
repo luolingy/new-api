@@ -21,7 +21,10 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_IMAGE_PLAYGROUND_FORM } from '../constants'
 import {
   buildImagePlaygroundFormData,
+  imagePlaygroundStorageKey,
   normalizeImagePlaygroundForm,
+  readStoredImagePlaygroundForm,
+  storeImagePlaygroundForm,
 } from '../lib/form'
 
 function readFormData(data: FormData) {
@@ -111,5 +114,25 @@ describe('normalizeImagePlaygroundForm', () => {
     expect(normalized.stream).toBe(true)
     expect(normalized.partialImages).toBe(1)
     expect(normalized.responseFormat).toBe('url')
+  })
+})
+
+describe('per-account image playground form storage', () => {
+  it('keeps each account form under a user-scoped storage key', () => {
+    window.localStorage.clear()
+    storeImagePlaygroundForm(7, {
+      ...DEFAULT_IMAGE_PLAYGROUND_FORM,
+      prompt: 'account seven prompt',
+    })
+    storeImagePlaygroundForm(8, {
+      ...DEFAULT_IMAGE_PLAYGROUND_FORM,
+      prompt: 'account eight prompt',
+    })
+
+    expect(imagePlaygroundStorageKey(7)).not.toBe(imagePlaygroundStorageKey(8))
+    expect(readStoredImagePlaygroundForm(7).prompt).toBe('account seven prompt')
+    expect(readStoredImagePlaygroundForm(8).prompt).toBe('account eight prompt')
+    expect(readStoredImagePlaygroundForm(9).prompt).toBe('')
+    window.localStorage.clear()
   })
 })
